@@ -1,7 +1,7 @@
 package com.logistic.courier.entity;
 
 public enum TrackingStatus {
-       
+
     SHIPMENT_CREATED,
     PICKED_UP,
     IN_TRANSIT,
@@ -11,5 +11,4 @@ public enum TrackingStatus {
     DELIVERY_FAILED,
     RETURNED,
     CANCELLED
-
 }
