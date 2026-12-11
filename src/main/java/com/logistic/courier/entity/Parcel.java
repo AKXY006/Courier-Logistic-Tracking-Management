@@ -34,8 +34,8 @@ public class Parcel extends BaseEntity {
     @Column(name = "fragile", nullable = false)
     private Boolean fragile;
 
-    @Column(name = "dimension", nullable = false)
-    private Double dimension;
+    @Column(name = "dimension", nullable = false, length = 50)
+    private String dimension;
 
     @OneToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "shipment_id", nullable = false, unique = true)
