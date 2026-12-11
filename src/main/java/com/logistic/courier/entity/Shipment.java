@@ -91,9 +91,9 @@ public class Shipment extends BaseEntity {
     private List<TrackingHistory> trackingHistory = new ArrayList<>();
 
     /**
-     * Keeps both sides of the association consistent. Without this, a tracking
-     * event persisted directly through its repository would leave the owning
-     * shipment's collection stale, which breaks cascade removal on delete.
+     We use this method to maintain a bidirectional relationship between Shipment and TrackingHistory
+    entities. It adds the tracking history to the Shipment collection and also sets the parent Shipment 
+    reference in the TrackingHistory object.
      */
     public void addTrackingHistory(TrackingHistory history) {
         trackingHistory.add(history);
