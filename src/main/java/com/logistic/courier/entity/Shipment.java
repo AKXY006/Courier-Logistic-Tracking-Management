@@ -1,8 +1,11 @@
 package com.logistic.courier.entity;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+
+import org.hibernate.annotations.CreationTimestamp;
 
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
@@ -54,6 +57,10 @@ public class Shipment extends BaseEntity {
 
     @Column(name = "weight", nullable = false)
     private Integer weight;
+
+    @CreationTimestamp
+    @Column(name = "shipment_date_time", nullable = false, updatable = false)
+    private LocalDateTime shipmentDateTime;
 
     @Column(name = "delivery_date", nullable = false)
     private LocalDate deliveryDate;
