@@ -10,9 +10,6 @@ import jakarta.persistence.MappedSuperclass;
 import jakarta.persistence.Version;
 import lombok.Getter;
 
-/**
- * Common audit and optimistic-locking fields shared by every persistent entity.
- */
 @Getter
 @MappedSuperclass
 public abstract class BaseEntity {
