@@ -1,10 +1,9 @@
 package com.logistic.courier.repository;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
 
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
@@ -24,6 +23,6 @@ public interface DeliveryAgentRepository extends JpaRepository<DeliveryAgent, In
     boolean existsByVehicleNumber(String vehicleNumber);
 
     boolean existsByVehicleNumberAndDeliveryIdNot(String vehicleNumber, Integer deliveryId);
- 
-    Page<DeliveryAgent> findByRatingGreaterThan(BigDecimal rating, Pageable pageable);
+
+    List<DeliveryAgent> findByRatingGreaterThan(BigDecimal rating);
 }
