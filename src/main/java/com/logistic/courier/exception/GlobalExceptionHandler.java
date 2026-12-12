@@ -1,70 +1,78 @@
 package com.logistic.courier.exception;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.validation.FieldError;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
-import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import com.logistic.courier.util.ResponseStructure;
 
 @RestControllerAdvice
-public class GlobalExceptionHandler extends ResponseEntityExceptionHandler{
-	
-	@ExceptionHandler(ActiveStatusException.class)
-	public ResponseEntity<ResponseStructure<String>> handleActiveStatusException(ActiveStatusException exception) {
+public class GlobalExceptionHandler {
 
-	    ResponseStructure<String> responseStructure = new ResponseStructure<>();
-	    responseStructure.setStatusCode(HttpStatus.BAD_REQUEST.value());
-	    responseStructure.setMessage("Active Status Error");
-	    responseStructure.setData(exception.getMessage());
+    @ExceptionHandler(ResourceNotFoundException.class)
+    public ResponseEntity<ResponseStructure<Void>> handleNotFound(ResourceNotFoundException ex) {
+        return error(HttpStatus.NOT_FOUND, ex.getMessage());
+    }
 
-	    return new ResponseEntity<>(responseStructure, HttpStatus.BAD_REQUEST);
-	}
-	
-	@ExceptionHandler(DuplicateResourceException.class)
-	public ResponseEntity<ResponseStructure<String>> handleDuplicateResourceException(DuplicateResourceException exception) {
+    @ExceptionHandler({
+            DuplicateResourceException.class,
+            InvalidStatusException.class,
+            ResourceInUseException.class,
+            AgentUnavailableException.class})
+    public ResponseEntity<ResponseStructure<Void>> handleConflict(RuntimeException ex) {
+        return error(HttpStatus.CONFLICT, ex.getMessage());
+    }
 
-	    ResponseStructure<String> responseStructure = new ResponseStructure<>();
-	    responseStructure.setStatusCode(HttpStatus.CONFLICT.value());
-	    responseStructure.setMessage("Duplicate Resource");
-	    responseStructure.setData(exception.getMessage());
+    @ExceptionHandler(InvalidInputException.class)
+    public ResponseEntity<ResponseStructure<Void>> handleInvalidInput(InvalidInputException ex) {
+        return error(HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
 
-	    return new ResponseEntity<>(responseStructure, HttpStatus.CONFLICT);
-	}
-	
-	@ExceptionHandler(InvalidInputException.class)
-	public ResponseEntity<ResponseStructure<String>> handleInvalidInputException(InvalidInputException exception) {
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<ResponseStructure<Void>> handleValidation(
+            MethodArgumentNotValidException ex) {
 
-	    ResponseStructure<String> responseStructure = new ResponseStructure<>();
-	    responseStructure.setStatusCode(HttpStatus.BAD_REQUEST.value());
-	    responseStructure.setMessage("Invalid Input");
-	    responseStructure.setData(exception.getMessage());
+        String message = ex.getBindingResult().getFieldErrors().stream()
+                .findFirst()
+                .map(FieldError::getDefaultMessage)
+                .orElse("Invalid request.");
+        return error(HttpStatus.BAD_REQUEST, message);
+    }
 
-	    return new ResponseEntity<>(responseStructure, HttpStatus.BAD_REQUEST);
-	}
-	
-	@ExceptionHandler(InvalidStatusException.class)
-	public ResponseEntity<ResponseStructure<String>> handleInvalidStatusException(InvalidStatusException exception) {
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ResponseStructure<Void>> handleUnreadableJson(
+            HttpMessageNotReadableException ex) {
 
-	    ResponseStructure<String> responseStructure = new ResponseStructure<>();
-	    responseStructure.setStatusCode(HttpStatus.BAD_REQUEST.value());
-	    responseStructure.setMessage("Invalid Status");
-	    responseStructure.setData(exception.getMessage());
+        return error(HttpStatus.BAD_REQUEST, "Request body is missing or not valid JSON.");
+    }
 
-	    return new ResponseEntity<>(responseStructure, HttpStatus.BAD_REQUEST);
-	}
-	
-	@ExceptionHandler(ResourceNotFoundException.class)
-	public ResponseEntity<ResponseStructure<String>> handleResourceNotFoundException(ResourceNotFoundException exception) {
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ResponseStructure<Void>> handleTypeMismatch(
+            MethodArgumentTypeMismatchException ex) {
 
-	    ResponseStructure<String> responseStructure = new ResponseStructure<>();
-	    responseStructure.setStatusCode(HttpStatus.NOT_FOUND.value());
-	    responseStructure.setMessage("Resource Not Found");
-	    responseStructure.setData(exception.getMessage());
+        return error(HttpStatus.BAD_REQUEST, "Invalid value for " + ex.getName() + ".");
+    }
 
-	    return new ResponseEntity<>(responseStructure, HttpStatus.NOT_FOUND);
-	}
-	
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ResponseStructure<Void>> handleDataIntegrity(
+            DataIntegrityViolationException ex) {
 
+        return error(HttpStatus.CONFLICT, "Request conflicts with existing data.");
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ResponseStructure<Void>> handleUnexpected(Exception ex) {
+        return error(HttpStatus.INTERNAL_SERVER_ERROR, "Something went wrong. Please try again.");
+    }
+
+    private ResponseEntity<ResponseStructure<Void>> error(HttpStatus status, String message) {
+        return ResponseEntity.status(status)
+                .body(new ResponseStructure<>(status.value(), message, null));
+    }
 }
