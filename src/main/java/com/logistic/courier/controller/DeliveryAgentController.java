@@ -1,9 +1,8 @@
 package com.logistic.courier.controller;
 
+import java.math.BigDecimal;
 import java.util.List;
-import java.util.Map;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -19,52 +18,52 @@ import com.logistic.courier.service.DeliveryAgentService;
 import com.logistic.courier.util.ResponseStructure;
 
 import jakarta.validation.Valid;
-
+import lombok.RequiredArgsConstructor;
 
 @RestController
-@RequestMapping("/deliveryagent")
+@RequestMapping("/api/delivery-agents")
+@RequiredArgsConstructor
 public class DeliveryAgentController {
-	
-	@Autowired
-	private DeliveryAgentService deliveryAgentService;
-	
-	@PostMapping
-	public ResponseEntity<ResponseStructure<List<DeliveryAgent>>>  saveDeliveryAgent(@Valid @RequestBody List<DeliveryAgent> deliveryAgents){
-		return deliveryAgentService.saveDeliveryAgent(deliveryAgents);
-	}
-	
-	@GetMapping
-	public ResponseEntity<ResponseStructure<List<DeliveryAgent>>>  findAllDeliveryAgent(){
-		return deliveryAgentService.findAllDeliveryAgent();
-	}
-	
-	@GetMapping("/{id}")
-	public ResponseEntity<ResponseStructure<DeliveryAgent>>  findById(@PathVariable Integer id){
-		return deliveryAgentService.findById(id);
-	}
-	
-	@GetMapping("/vehicle/{vehicleNumber}")
-	public ResponseEntity<ResponseStructure<DeliveryAgent>> findByVehicleNumber(@PathVariable String vehicleNumber){
-		return deliveryAgentService.findDeliveryAgentByVehicleNumber(vehicleNumber);
-	}
-	
-	@GetMapping("/contact/{contactNumber}")
-	public ResponseEntity<ResponseStructure<DeliveryAgent>> findByContactNumber(@PathVariable String contactNumber){
-		return deliveryAgentService.findDeliveryAgentByPhoneNumber(contactNumber);
-	}
-	
-	@GetMapping("/rating/{rating}")
-	public ResponseEntity<ResponseStructure<List<DeliveryAgent>>>  findByRating(@PathVariable Float rating){
-		return deliveryAgentService.findDeliveryAgentByRating(rating);
-	}
-	
-	@PatchMapping("/update/{id}")
-	public ResponseEntity<ResponseStructure<DeliveryAgent>>  updateDeliveryAgent(@PathVariable Integer id, @RequestBody Map<String, Object> updates){
-		return deliveryAgentService.updateDeliveryAgent(id, updates);
-	}
-	
-	@DeleteMapping("/{id}")
-	public ResponseEntity<ResponseStructure<String>> deleteById(@PathVariable Integer id){
-		return deliveryAgentService.deleteById(id);
-	}
+
+    private final DeliveryAgentService deliveryAgentService;
+
+    @PostMapping
+    public ResponseEntity<ResponseStructure<DeliveryAgent>> create( @Valid @RequestBody DeliveryAgent agent) {
+        return deliveryAgentService.create(agent);
+    }
+
+    @GetMapping
+    public ResponseEntity<ResponseStructure<List<DeliveryAgent>>> findAll() {
+        return deliveryAgentService.findAll();
+    }
+
+    @GetMapping("/{deliveryId}")
+    public ResponseEntity<ResponseStructure<DeliveryAgent>> findById(@PathVariable Integer deliveryId) {
+        return deliveryAgentService.findById(deliveryId);
+    }
+
+    @GetMapping("/by-phone/{phoneNumber}")
+    public ResponseEntity<ResponseStructure<DeliveryAgent>> findByPhoneNumber(@PathVariable String phoneNumber) {
+        return deliveryAgentService.findByPhoneNumber(phoneNumber);
+    }
+
+    @GetMapping("/by-vehicle/{vehicleNumber}")
+    public ResponseEntity<ResponseStructure<DeliveryAgent>> findByVehicleNumber(@PathVariable String vehicleNumber) {
+        return deliveryAgentService.findByVehicleNumber(vehicleNumber);
+    }
+
+    @GetMapping("/by-rating/{rating}")
+    public ResponseEntity<ResponseStructure<List<DeliveryAgent>>> findByRating(@PathVariable BigDecimal rating) {
+        return deliveryAgentService.findByRating(rating);
+    }
+
+    @PatchMapping("/{deliveryId}")
+    public ResponseEntity<ResponseStructure<DeliveryAgent>> update( @PathVariable Integer deliveryId,@RequestBody DeliveryAgent agent) {
+        return deliveryAgentService.update(deliveryId, agent);
+    }
+
+    @DeleteMapping("/{deliveryId}")
+    public ResponseEntity<ResponseStructure<String>> delete(@PathVariable Integer deliveryId) {
+        return deliveryAgentService.delete(deliveryId);
+    }
 }
