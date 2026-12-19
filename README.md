@@ -1,71 +1,351 @@
-# Courier Logistic Tracking System — Backend
+# 📦 Courier Logistic Tracking System — REST API
 
-REST API backend for a courier/logistics operation: customers, warehouses,
-delivery agents, shipments, parcels, payments and tracking history.
+![Java](https://img.shields.io/badge/Java-21-orange?logo=openjdk&logoColor=white)
+![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1.0-6DB33F?logo=springboot&logoColor=white)
+![Spring Data JPA](https://img.shields.io/badge/Spring%20Data-JPA-6DB33F?logo=spring&logoColor=white)
+![MySQL](https://img.shields.io/badge/MySQL-8.x-4479A1?logo=mysql&logoColor=white)
+![OpenAPI](https://img.shields.io/badge/OpenAPI-Swagger%20UI-85EA2D?logo=swagger&logoColor=black)
+![Maven](https://img.shields.io/badge/Build-Maven-C71A36?logo=apachemaven&logoColor=white)
+![Tests](https://img.shields.io/badge/Tests-19%20passing-brightgreen)
 
-Built with **Java 21**, **Spring Boot 4.1**, **Spring Data JPA / Hibernate**,
-**MySQL**, **Bean Validation**, and **springdoc OpenAPI**.
+A backend **REST API for a courier and logistics tracking system** built with **Java 21** and **Spring Boot 4**. It manages customers, warehouses, delivery agents, shipments, parcels, payments, and tracking history — from shipment creation and automatic price calculation to status updates, delivery-agent assignment, and full tracking timelines.
 
----
-
-## 1. Prerequisites
-
-- Java 21 (JDK)
-- MySQL 8.x running on `localhost:3306`
-- Maven wrapper (`mvnw`) is included, so Maven does not need to be installed
-- Eclipse / IntelliJ and Postman for testing (optional)
+The project follows a clean **layered architecture** (`Controller → Service → Repository → Entity`), uses **Bean Validation** for request validation, and returns every response in a consistent `ResponseStructure<T>` envelope.
 
 ---
 
-## 2. Database
+## 📑 Table of Contents
 
-The application creates the database and tables automatically on startup:
+- [Features](#-features)
+- [Tech Stack](#-tech-stack)
+- [Architecture](#-architecture)
+- [Database Design](#-database-design)
+- [Project Structure](#-project-structure)
+- [Getting Started](#-getting-started)
+- [Configuration](#-configuration)
+- [API Reference](#-api-reference)
+- [Sample Requests](#-sample-requests)
+- [Shipping Price Calculation](#-shipping-price-calculation)
+- [Shipment Status Lifecycle](#-shipment-status-lifecycle)
+- [Validation & Business Rules](#-validation--business-rules)
+- [Error Handling](#-error-handling)
+- [Tests](#-tests)
+- [Roadmap](#-roadmap)
+- [Author](#-author)
 
-- Database URL default: `jdbc:mysql://localhost:3306/courier_logistics`
-- `createDatabaseIfNotExist=true` is included, so MySQL creates the database
-  automatically if the configured user has permission.
-- Hibernate `ddl-auto=update` creates/updates the tables from the entities.
+---
 
-If auto-creating the database is not permitted, create it manually:
+## ✨ Features
+
+- 👤 **Customer Management** — create, fetch, search by email or phone, partially update, and delete customers.
+- 🏬 **Warehouse Management** — create, fetch, update, delete, and filter warehouses by location or minimum capacity.
+- 🚚 **Delivery Agent Management** — manage agents with vehicle details, availability, and ratings; search by phone, vehicle, or minimum rating.
+- 📦 **Shipment Management** — create shipments with nested parcel and payment details, fetch by tracking number, customer, warehouse, delivery agent, status, route, or delivery date.
+- 💰 **Automatic Shipping Price Calculation** — the server calculates the shipping cost from parcel weight and fragility; the client never sends the amount.
+- 🔄 **Validated Shipment Lifecycle** — status transitions are enforced through a state machine (`PENDING → PICKED_UP → IN_TRANSIT → OUT_FOR_DELIVERY → DELIVERED`, with `CANCELLED` allowed before completion).
+- 🧾 **Tracking History** — every shipment automatically gets a `SHIPMENT_CREATED` event, and new tracking events can be added and queried per shipment or by tracking number.
+- 💳 **Payments** — payment records are created with each shipment and their status can be updated (`PENDING`, `SUCCESS`, `FAILED`, `REFUNDED`).
+- 🧩 **Parcels** — parcel details (type, weight, fragile flag) are stored with the shipment and can be queried or filtered by type.
+- ✅ **Bean Validation & Global Exception Handling** — request validation on entities plus a centralized `@RestControllerAdvice` that maps every exception to the right HTTP status.
+- 🔐 **Audit & Concurrency Fields** — every entity inherits `createdAt`, `updatedAt`, and an optimistic-locking `version` from `BaseEntity`.
+- ⚡ **Optimized Queries** — `@EntityGraph` on shipment lookups fetches related entities in a single query, with database indexes on status, dates, and foreign keys.
+- 🗄️ **Profile-Based Configuration** — separate `dev`, `prod`, and `test` profiles with environment-variable overrides.
+- 📖 **OpenAPI / Swagger UI** — interactive API documentation generated with springdoc.
+- 🩺 **Actuator Health Endpoints** — health, info, and metrics endpoints for monitoring.
+- 🧪 **Automated Tests** — 19 JUnit 5 tests covering pricing rules, status transitions, and API integration flows on an in-memory H2 database.
+
+> **Note:** This project does not use Spring Security or authentication — all endpoints are open for learning and testing purposes.
+
+---
+
+## 🛠️ Tech Stack
+
+| Category | Technology |
+|---|---|
+| **Language** | Java 21 |
+| **Framework** | Spring Boot 4.1.0 (Spring Web MVC) |
+| **Data Access** | Spring Data JPA, Hibernate ORM |
+| **Database** | MySQL 8.x (H2 in-memory database for tests) |
+| **Validation** | Jakarta Bean Validation (`spring-boot-starter-validation`) |
+| **API Documentation** | springdoc-openapi 3.1.1 (Swagger UI) |
+| **Monitoring** | Spring Boot Actuator (`health`, `info`, `metrics`) |
+| **Boilerplate Reduction** | Lombok |
+| **Build Tool** | Apache Maven (Maven Wrapper included) |
+| **Testing** | JUnit 5, Mockito, AssertJ, Spring MockMvc, H2 |
+| **Developer Tooling** | Spring Boot DevTools |
+| **Architecture** | Layered — Controller, Service, Repository, Entity |
+| **Response Format** | Generic `ResponseStructure<T>` wrapper |
+
+---
+
+## 🏗️ Architecture
+
+```text
+Client (Postman / Swagger UI / cURL)
+               │
+               ▼
+      Controller Layer             @RestController  (/api/**)
+   Customer, Warehouse, DeliveryAgent, Shipment,
+       Payment, Parcel, TrackingHistory
+               │
+               ▼
+        Service Layer              Business rules, pricing, validation,
+   @Transactional boundaries       status-transition checks
+               │
+               ▼
+       Repository Layer            Spring Data JPA (+ @EntityGraph)
+               │
+               ▼
+        MySQL Database
+```
+
+**Cross-cutting concerns**
+
+- **`ResponseStructure<T>`** — every response uses `{ "statusCode", "message", "data" }`.
+- **`GlobalExceptionHandler`** — `@RestControllerAdvice` that converts domain exceptions, validation errors, malformed JSON, and data-integrity conflicts into structured error responses.
+- **`BaseEntity`** — mapped superclass providing `createdAt`, `updatedAt`, and `@Version` optimistic locking on every entity.
+- **Constructor injection** — controllers and services use `@RequiredArgsConstructor` with `final` dependencies.
+- **`PricingService`** — isolated, unit-tested pricing logic using `BigDecimal` for money.
+
+---
+
+## 🗄️ Database Design
+
+```mermaid
+erDiagram
+    CUSTOMER ||--o{ SHIPMENT : "places"
+    WAREHOUSE ||--o{ SHIPMENT : "handles"
+    DELIVERY_AGENT ||--o{ SHIPMENT : "delivers"
+    SHIPMENT ||--|| PAYMENT : "has"
+    SHIPMENT ||--|| PARCEL : "contains"
+    SHIPMENT ||--o{ TRACKING_HISTORY : "logs"
+
+    CUSTOMER {
+        int customer_id PK
+        string customer_name
+        string customer_email UK
+        string customer_phone_number UK
+        string customer_address
+    }
+
+    WAREHOUSE {
+        int warehouse_id PK
+        string warehouse_name
+        string warehouse_location
+        int capacity
+        string warehouse_phone_number UK
+    }
+
+    DELIVERY_AGENT {
+        int delivery_id PK
+        string name
+        string phone_number UK
+        string vehicle_number UK
+        boolean available
+        decimal rating
+    }
+
+    SHIPMENT {
+        int shipment_id PK
+        string tracking_number UK
+        string source
+        string destination
+        datetime shipment_date_time
+        date delivery_date
+        string status
+        int customer_id FK
+        int warehouse_id FK
+        int delivery_agent_id FK
+    }
+
+    PARCEL {
+        int parcel_id PK
+        string parcel_type
+        boolean fragile
+        int weight
+        int shipment_id FK
+    }
+
+    PAYMENT {
+        int payment_id PK
+        decimal amount
+        string payment_type
+        string payment_status
+        datetime payment_date_time
+        int shipment_id FK
+    }
+
+    TRACKING_HISTORY {
+        int tracking_history_id PK
+        string location
+        string remarks
+        string tracking_status
+        int shipment_id FK
+    }
+```
+
+**Relationships**
+
+- `Customer → Shipment` — **One-to-Many** (a customer can have many shipments).
+- `Warehouse → Shipment` — **One-to-Many** (a warehouse handles many shipments).
+- `DeliveryAgent → Shipment` — **One-to-Many** (an agent can be assigned many shipments).
+- `Shipment ↔ Parcel` — **One-to-One** (cascade `ALL`).
+- `Shipment ↔ Payment` — **One-to-One** (cascade `ALL`).
+- `Shipment → TrackingHistory` — **One-to-Many** (cascade `ALL`, `orphanRemoval = true`).
+
+**Database indexes**
+
+- `shipment`: `status`, `delivery_date`, `customer_id`, `warehouse_id`, `delivery_agent_id`
+- `tracking_history`: `shipment_id`, `tracking_status`
+
+**Audit columns (all entities)**
+
+| Column | Purpose |
+|---|---|
+| `created_at` | Set automatically on insert (`@CreationTimestamp`) |
+| `updated_at` | Updated automatically on every change (`@UpdateTimestamp`) |
+| `version` | Optimistic locking (`@Version`) |
+
+---
+
+## 📁 Project Structure
+
+```text
+Courier-Logistic-Tracking-System/
+├── .mvn/
+│   └── wrapper/
+├── mvnw
+├── mvnw.cmd
+├── pom.xml
+├── README.md
+└── src/
+    ├── main/
+    │   ├── java/com/logistic/courier/
+    │   │   ├── CourierLogisticTrackingSystemApplication.java
+    │   │   ├── controller/
+    │   │   │   ├── CustomerController.java
+    │   │   │   ├── DeliveryAgentController.java
+    │   │   │   ├── ParcelController.java
+    │   │   │   ├── PaymentController.java
+    │   │   │   ├── ShipmentController.java
+    │   │   │   ├── TrackingHistoryController.java
+    │   │   │   └── WarehouseController.java
+    │   │   ├── entity/
+    │   │   │   ├── BaseEntity.java
+    │   │   │   ├── Customer.java
+    │   │   │   ├── DeliveryAgent.java
+    │   │   │   ├── Parcel.java / ParcelType.java
+    │   │   │   ├── Payment.java / PaymentStatus.java / PaymentType.java
+    │   │   │   ├── Shipment.java / ShipmentStatus.java
+    │   │   │   ├── TrackingHistory.java / TrackingStatus.java
+    │   │   │   └── Warehouse.java
+    │   │   ├── exception/
+    │   │   │   ├── GlobalExceptionHandler.java
+    │   │   │   ├── AgentUnavailableException.java
+    │   │   │   ├── DuplicateResourceException.java
+    │   │   │   ├── InvalidInputException.java
+    │   │   │   ├── InvalidStatusException.java
+    │   │   │   ├── ResourceInUseException.java
+    │   │   │   └── ResourceNotFoundException.java
+    │   │   ├── repository/
+    │   │   │   ├── CustomerRepository.java
+    │   │   │   ├── DeliveryAgentRepository.java
+    │   │   │   ├── ParcelRepository.java
+    │   │   │   ├── PaymentRepository.java
+    │   │   │   ├── ShipmentRepository.java
+    │   │   │   ├── TrackingHistoryRepository.java
+    │   │   │   └── WarehouseRepository.java
+    │   │   ├── service/
+    │   │   │   ├── CustomerService.java
+    │   │   │   ├── DeliveryAgentService.java
+    │   │   │   ├── ParcelService.java
+    │   │   │   ├── PaymentService.java
+    │   │   │   ├── PricingService.java
+    │   │   │   ├── ShipmentService.java
+    │   │   │   ├── TrackingHistoryService.java
+    │   │   │   └── WarehouseService.java
+    │   │   └── util/
+    │   │       └── ResponseStructure.java
+    │   └── resources/
+    │       ├── application.yml
+    │       ├── application-dev.yml
+    │       └── application-prod.yml
+    └── test/
+        ├── java/com/logistic/courier/
+        │   ├── CourierLogisticTrackingSystemApplicationTests.java
+        │   ├── controller/
+        │   │   ├── CustomerApiIntegrationTest.java
+        │   │   └── ShipmentApiIntegrationTest.java
+        │   ├── entity/ShipmentStatusTest.java
+        │   └── service/PricingServiceTest.java
+        └── resources/
+            └── application-test.yml
+```
+
+---
+
+## 🚀 Getting Started
+
+### Prerequisites
+
+- **Java 21** (JDK)
+- **MySQL 8.x** running on `localhost:3306` (the `test` profile uses H2, so MySQL is not required for tests)
+- **Maven** — optional, because the Maven Wrapper (`mvnw` / `mvnw.cmd`) is included
+
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/AKXY006/Courier-Logistic-Tracking-Management.git
+cd Courier-Logistic-Tracking-Management
+```
+
+### 2. Create the database (optional)
+
+The default JDBC URL includes `createDatabaseIfNotExist=true`, so MySQL creates the database automatically if the user has permission. Otherwise, create it manually:
 
 ```sql
 CREATE DATABASE courier_logistics CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 ```
 
-Change the credentials in `src/main/resources/application.yml`:
+### 3. Configure the database (optional)
 
-```yaml
-spring:
-  datasource:
-    url: jdbc:mysql://localhost:3306/courier_logistics?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
-    username: root
-    password: root
+Defaults live in `src/main/resources/application.yml` (`root` / `root` on `localhost:3306`). Override them with environment variables instead of editing the file:
+
+**Windows PowerShell**
+
+```powershell
+$env:DB_URL="jdbc:mysql://localhost:3306/courier_logistics?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"
+$env:DB_USERNAME="root"
+$env:DB_PASSWORD="root"
 ```
 
-You can also override them without editing the file by setting the environment
-variables `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`.
+**Linux / macOS**
 
----
+```bash
+export DB_URL="jdbc:mysql://localhost:3306/courier_logistics?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"
+export DB_USERNAME=root
+export DB_PASSWORD=root
+```
 
-## 3. Running the application
+### 4. Run the application
 
-### From Eclipse
+**Windows**
 
-1. Import the project as an existing Maven project.
-2. Wait for Maven to download dependencies.
-3. Open `CourierLogisticTrackingSystemApplication.java` and run it as a
-   **Java Application**.
-4. The embedded Tomcat starts on `http://localhost:8080`.
-
-### From the command line
-
-```bat
+```powershell
 .\mvnw.cmd spring-boot:run
 ```
 
-Or build and run the JAR:
+**Linux / macOS**
 
-```bat
+```bash
+./mvnw spring-boot:run
+```
+
+The API will be available at 👉 **http://localhost:8080**
+
+### 5. Build and run the JAR (optional)
+
+```powershell
 .\mvnw.cmd clean package
 java -jar target\courier-logistic-tracking-system-0.0.1-SNAPSHOT.jar
 ```
@@ -77,298 +357,525 @@ java -jar target\courier-logistic-tracking-system-0.0.1-SNAPSHOT.jar
 | Swagger UI | `http://localhost:8080/swagger-ui.html` |
 | OpenAPI JSON | `http://localhost:8080/v3/api-docs` |
 | Health check | `http://localhost:8080/actuator/health` |
+| Metrics | `http://localhost:8080/actuator/metrics` |
+| Info | `http://localhost:8080/actuator/info` |
 
 ---
 
-## 4. API conventions
+## ⚙️ Configuration
 
-- Base path: `/api/v1`
-- All `/api/v1/**` endpoints require HTTP Basic authentication (see section 5).
-- Success responses use a consistent envelope:
+### Profiles
+
+The default active profile is **`dev`** (`spring.profiles.default: dev`).
+
+| Profile | Purpose | Behavior |
+|---|---|---|
+| `dev` (default) | Local development | `ddl-auto=update`, SQL logging enabled |
+| `prod` | Production | `ddl-auto=validate`, SQL logging disabled |
+| `test` | Automated tests | In-memory H2 (MySQL compatibility mode), `ddl-auto=create-drop` |
+
+Activate a profile with an environment variable or a command-line argument:
+
+```powershell
+$env:SPRING_PROFILES_ACTIVE="prod"
+java -jar target\courier-logistic-tracking-system-0.0.1-SNAPSHOT.jar
+```
+
+### Environment variables
+
+| Variable | Description | Default |
+|---|---|---|
+| `DB_URL` | JDBC connection URL | `jdbc:mysql://localhost:3306/courier_logistics?...` |
+| `DB_USERNAME` | Database username | `root` |
+| `DB_PASSWORD` | Database password | `root` |
+| `DB_POOL_MAX_SIZE` | HikariCP maximum pool size | `10` |
+| `DB_POOL_MIN_IDLE` | HikariCP minimum idle connections | `2` |
+| `SERVER_PORT` | HTTP server port | `8080` |
+| `JPA_DDL_AUTO` | Hibernate schema generation mode | `update` (dev), `validate` (prod) |
+| `SPRING_PROFILES_ACTIVE` | Active Spring profile | `dev` |
+
+---
+
+## 📡 API Reference
+
+**Base path:** `/api` · **No authentication required** · **Content type:** `application/json`
+
+### Response Format
+
+**Success**
 
 ```json
 {
-  "success": true,
-  "message": "Customer created successfully.",
+  "statusCode": 200,
+  "message": "Customer retrieved successfully.",
   "data": { }
 }
 ```
 
-- Errors follow RFC 9457 (`application/problem+json`):
+**Error** (`data` is `null`)
 
 ```json
 {
-  "type": "about:blank",
-  "title": "Validation Failed",
-  "status": 400,
-  "detail": "Request validation failed",
-  "instance": "/api/v1/customers",
-  "timestamp": "2026-01-01T10:00:00Z",
-  "errors": {
-    "customerEmail": "Enter a valid email address"
+  "statusCode": 404,
+  "message": "Customer not found with id: 999999",
+  "data": null
+}
+```
+
+- `POST` endpoints return `201 Created` and a `Location` header pointing to the new resource.
+- Request and response bodies use the JPA entities directly (no DTO layer) with validation annotations on the entities.
+- List endpoints return a JSON array in `data` (no pagination).
+- Unknown JSON fields are ignored; invalid enum values and malformed JSON are rejected with `400 Bad Request`.
+- All write operations run inside `@Transactional` service methods; money and ratings use `BigDecimal`.
+
+### 👤 Customers — `/api/customers`
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/api/customers` | Create a customer |
+| `GET` | `/api/customers` | List all customers |
+| `GET` | `/api/customers/{customerId}` | Get a customer by ID |
+| `GET` | `/api/customers/by-email/{email}` | Find a customer by email |
+| `GET` | `/api/customers/by-phone/{phoneNumber}` | Find a customer by phone number |
+| `PATCH` | `/api/customers/{customerId}` | Partially update a customer |
+| `DELETE` | `/api/customers/{customerId}` | Delete a customer (blocked if shipments exist) |
+
+### 🏬 Warehouses — `/api/warehouses`
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/api/warehouses` | Create a warehouse |
+| `GET` | `/api/warehouses` | List all warehouses |
+| `GET` | `/api/warehouses?location={location}` | Filter by location (case-insensitive) |
+| `GET` | `/api/warehouses?capacity={capacity}` | Filter warehouses with capacity **greater than** the given value |
+| `GET` | `/api/warehouses/{warehouseId}` | Get a warehouse by ID |
+| `PATCH` | `/api/warehouses/{warehouseId}` | Partially update a warehouse |
+| `DELETE` | `/api/warehouses/{warehouseId}` | Delete a warehouse (blocked if shipments exist) |
+
+> `location` and `capacity` cannot be combined in the same request — providing both returns `400 Bad Request`.
+
+### 🚚 Delivery Agents — `/api/delivery-agents`
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/api/delivery-agents` | Create a delivery agent |
+| `GET` | `/api/delivery-agents` | List all delivery agents |
+| `GET` | `/api/delivery-agents/{deliveryId}` | Get an agent by ID |
+| `GET` | `/api/delivery-agents/by-phone/{phoneNumber}` | Find an agent by phone number |
+| `GET` | `/api/delivery-agents/by-vehicle/{vehicleNumber}` | Find an agent by vehicle number |
+| `GET` | `/api/delivery-agents/by-rating/{rating}` | Find agents with rating **greater than** the given value |
+| `PATCH` | `/api/delivery-agents/{deliveryId}` | Partially update an agent |
+| `DELETE` | `/api/delivery-agents/{deliveryId}` | Delete an agent (blocked if shipments exist) |
+
+### 📦 Shipments — `/api/shipments`
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/api/shipments` | Create a shipment (also creates its parcel, payment, and first tracking event) |
+| `GET` | `/api/shipments` | List all shipments |
+| `GET` | `/api/shipments/{shipmentId}` | Get a shipment by ID |
+| `GET` | `/api/shipments/tracking/{trackingNumber}` | Find a shipment by tracking number |
+| `GET` | `/api/shipments/customer/{customerId}` | Shipments for a customer |
+| `GET` | `/api/shipments/warehouse/{warehouseId}` | Shipments handled by a warehouse |
+| `GET` | `/api/shipments/delivery-agent/{deliveryAgentId}` | Shipments assigned to a delivery agent |
+| `GET` | `/api/shipments/status/{status}` | Filter shipments by status |
+| `GET` | `/api/shipments/route?source={source}&destination={destination}` | Filter by route (case-insensitive) |
+| `GET` | `/api/shipments/delivery-date/{yyyy-MM-dd}` | Filter by delivery date |
+| `PATCH` | `/api/shipments/{shipmentId}/status` | Update shipment status (validated transitions) |
+| `PATCH` | `/api/shipments/{shipmentId}/delivery-agent` | Reassign the delivery agent |
+| `PATCH` | `/api/shipments/{shipmentId}/warehouse` | Reassign the warehouse |
+| `GET` | `/api/shipments/{shipmentId}/tracking-history` | List tracking events of a shipment |
+| `POST` | `/api/shipments/{shipmentId}/tracking-history` | Add a tracking event to a shipment |
+| `DELETE` | `/api/shipments/{shipmentId}` | Delete a shipment with its parcel, payment, and tracking history |
+
+**Server-controlled fields on creation**
+
+- `shipmentId`, `status` (`PENDING`), and `shipmentDateTime` are set by the server.
+- `payment.amount` is calculated by `PricingService`, `payment.paymentStatus` is set to `PENDING`, and `payment.paymentDateTime` is stamped by the server.
+- An initial tracking event (`SHIPMENT_CREATED`) is added automatically at the shipment's source location.
+
+### 💳 Payments — `/api/payments`
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/payments` | List all payments |
+| `GET` | `/api/payments/{paymentId}` | Get a payment by ID |
+| `PATCH` | `/api/payments/{paymentId}/status` | Update payment status |
+| `DELETE` | `/api/payments/{paymentId}` | Delete a payment (blocked if linked to a shipment) |
+
+### 🧩 Parcels — `/api/parcels`
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/parcels` | List all parcels |
+| `GET` | `/api/parcels/{parcelId}` | Get a parcel by ID |
+| `GET` | `/api/parcels/type/{parcelType}` | Filter parcels by type |
+| `DELETE` | `/api/parcels/{parcelId}` | Delete a parcel (blocked if it belongs to a shipment) |
+
+### 🧾 Tracking History — `/api/tracking-history`
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/tracking-history` | List all tracking events |
+| `GET` | `/api/tracking-history/{trackingHistoryId}` | Get a tracking event by ID |
+| `GET` | `/api/tracking-history/status/{status}` | Filter events by tracking status |
+| `GET` | `/api/tracking-history/tracking/{trackingNumber}` | All events for a tracking number |
+| `DELETE` | `/api/tracking-history/{trackingHistoryId}` | Delete a tracking event |
+
+### Enumerations
+
+| Enum | Values |
+|---|---|
+| `ParcelType` | `DOCUMENT`, `PARCEL`, `ELECTRONICS`, `FOOD`, `MEDICINE` |
+| `PaymentType` | `CASH`, `CREDIT_CARD`, `DEBIT_CARD`, `UPI`, `NET_BANKING` |
+| `PaymentStatus` | `PENDING`, `SUCCESS`, `FAILED`, `REFUNDED` |
+| `ShipmentStatus` | `PENDING`, `PICKED_UP`, `IN_TRANSIT`, `OUT_FOR_DELIVERY`, `DELIVERED`, `CANCELLED` |
+| `TrackingStatus` | `SHIPMENT_CREATED`, `PICKED_UP`, `IN_TRANSIT`, `ARRIVED_AT_WAREHOUSE`, `OUT_FOR_DELIVERY`, `DELIVERED`, `DELIVERY_FAILED`, `RETURNED`, `CANCELLED` |
+
+---
+
+## 🧪 Sample Requests
+
+> On Windows PowerShell, use `curl.exe` instead of `curl`. All examples assume the app is running on `http://localhost:8080`.
+
+### 1. Create a customer
+
+```bash
+curl -X POST http://localhost:8080/api/customers \
+  -H "Content-Type: application/json" \
+  -d '{
+    "customerName": "Asha Rao",
+    "customerEmail": "asha@example.com",
+    "customerPhoneNumber": "9876543210",
+    "customerAddress": "12 MG Road, Bengaluru"
+  }'
+```
+
+**Response `201 Created`** (`Location: /api/customers/1`)
+
+```json
+{
+  "statusCode": 201,
+  "message": "Customer created successfully.",
+  "data": {
+    "customerId": 1,
+    "customerName": "Asha Rao",
+    "customerEmail": "asha@example.com",
+    "customerPhoneNumber": "9876543210",
+    "customerAddress": "12 MG Road, Bengaluru",
+    "createdAt": "2026-12-20T03:15:00",
+    "updatedAt": "2026-12-20T03:15:00",
+    "version": 0
   }
 }
 ```
 
-- List endpoints are paginated:
-  `?page=0&size=20&sort=createdAt,desc`
-- Maximum page size is 100.
-- Unknown fields and invalid enum values are rejected with `400`.
-- Writes are transactional; money and ratings use `BigDecimal`.
+### 2. Create a warehouse
 
----
-
-## 5. Security (fresher level)
-
-The API uses **Spring Security with HTTP Basic authentication** and two
-in-memory users:
-
-| Username | Password | Role | Permissions |
-|---|---|---|---|
-| `admin` | `admin123` | `ADMIN` | Read + create/update/delete |
-| `user` | `user123` | `USER` | Read only |
-
-- Public URLs: `/actuator/health`, `/v3/api-docs/**`, `/swagger-ui/**`
-- Everything under `/api/v1/**` is protected.
-- `GET` requests are allowed for both roles.
-- `POST`, `PATCH`, `PUT`, `DELETE` requests are allowed for `ADMIN` only.
-- CSRF protection is disabled because this is a stateless REST API (no
-  browser sessions or cookies).
-- `401 Unauthorized` = username/password missing or wrong.
-- `403 Forbidden` = authenticated, but the role is not allowed to do that action.
-
-### Using it in Postman
-
-1. Open the **Authorization** tab of the request.
-2. Select type **Basic Auth**.
-3. Enter `admin` / `admin123` (or `user` / `user123` for read-only testing).
-4. Send the request.
-
-The user list is kept in memory in `config/SecurityConfig.java` for learning
-purposes. Later, this can be replaced with users stored in MySQL and JWT tokens.
-
----
-
-## 6. Endpoints
-
-### Customers — `/api/v1/customers`
-
-| Method | Path | Description |
-|---|---|---|
-| POST | `/` | Create a customer |
-| GET | `/` | List customers (paginated) |
-| GET | `/{customerId}` | Get a customer |
-| GET | `/by-email/{email}` | Find by email |
-| GET | `/by-phone/{phoneNumber}` | Find by phone |
-| PATCH | `/{customerId}` | Partially update |
-| DELETE | `/{customerId}` | Delete (blocked if shipments exist) |
-
-### Warehouses — `/api/v1/warehouses`
-
-| Method | Path | Description |
-|---|---|---|
-| POST | `/` | Create a warehouse |
-| GET | `/` | List; optional `location` or `capacity` filter |
-| GET | `/{warehouseId}` | Get a warehouse |
-| PATCH | `/{warehouseId}` | Partially update |
-| DELETE | `/{warehouseId}` | Delete (blocked if shipments exist) |
-
-### Delivery agents — `/api/v1/delivery-agents`
-
-| Method | Path | Description |
-|---|---|---|
-| POST | `/` | Create an agent |
-| GET | `/` | List agents (paginated) |
-| GET | `/{deliveryId}` | Get an agent |
-| GET | `/by-phone/{phoneNumber}` | Find by phone |
-| GET | `/by-vehicle/{vehicleNumber}` | Find by vehicle |
-| GET | `/by-rating/{rating}` | Filter by rating |
-| PATCH | `/{deliveryId}` | Partially update |
-| DELETE | `/{deliveryId}` | Delete (blocked if shipments exist) |
-
-### Shipments — `/api/v1/shipments`
-
-| Method | Path | Description |
-|---|---|---|
-| POST | `/` | Create a shipment (creates parcel + payment) |
-| GET | `/` | List shipments (paginated) |
-| GET | `/{shipmentId}` | Get a shipment |
-| GET | `/tracking/{trackingNumber}` | Find by tracking number |
-| GET | `/customer/{customerId}` | Shipments for a customer |
-| GET | `/warehouse/{warehouseId}` | Shipments for a warehouse |
-| GET | `/delivery-agent/{deliveryAgentId}` | Shipments for an agent |
-| GET | `/status/{status}` | Filter by shipment status |
-| GET | `/route?source=...&destination=...` | Filter by route |
-| GET | `/delivery-date/{yyyy-MM-dd}` | Filter by delivery date |
-| PATCH | `/{shipmentId}/status` | Update status (validated transitions) |
-| PATCH | `/{shipmentId}/delivery-agent` | Reassign delivery agent |
-| PATCH | `/{shipmentId}/warehouse` | Reassign warehouse |
-| GET | `/{shipmentId}/tracking-history` | Paginated tracking events |
-| POST | `/{shipmentId}/tracking-history` | Add a tracking event |
-| DELETE | `/{shipmentId}` | Delete shipment, parcel, payment and history |
-
-Shipment status lifecycle:
-
-```
-PENDING -> PICKED_UP -> IN_TRANSIT -> OUT_FOR_DELIVERY -> DELIVERED
-   |           |             |               |
-   +-----------+-------------+---------------+----> CANCELLED
+```bash
+curl -X POST http://localhost:8080/api/warehouses \
+  -H "Content-Type: application/json" \
+  -d '{
+    "warehouseName": "Bengaluru Central",
+    "warehouseLocation": "Bengaluru",
+    "capacity": 500,
+    "warehousePhoneNumber": "0801234567"
+  }'
 ```
 
-### Payments — `/api/v1/payments`
+### 3. Create a delivery agent
 
-| Method | Path | Description |
-|---|---|---|
-| GET | `/` | List payments |
-| GET | `/{paymentId}` | Get a payment |
-| PATCH | `/{paymentId}/status` | Update payment status |
-| DELETE | `/{paymentId}` | Delete an unlinked payment |
-
-### Parcels — `/api/v1/parcels`
-
-| Method | Path | Description |
-|---|---|---|
-| GET | `/` | List parcels |
-| GET | `/{parcelId}` | Get a parcel |
-| GET | `/type/{parcelType}` | Filter by type |
-| DELETE | `/{parcelId}` | Delete an unlinked parcel |
-
-### Tracking history — `/api/v1/tracking-history`
-
-| Method | Path | Description |
-|---|---|---|
-| GET | `/` | List tracking events |
-| GET | `/{trackingHistoryId}` | Get an event |
-| GET | `/status/{status}` | Filter by tracking status |
-| GET | `/tracking/{trackingNumber}` | Events for a tracking number |
-| DELETE | `/{trackingHistoryId}` | Delete an event |
-
----
-
-## 7. Postman examples
-
-> All examples below need **Basic Auth** (`admin` / `admin123`).
-
-### Create a customer
-
-```http
-POST http://localhost:8080/api/v1/customers
-Authorization: Basic YWRtaW46YWRtaW4xMjM=
-Content-Type: application/json
+```bash
+curl -X POST http://localhost:8080/api/delivery-agents \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Ravi Kumar",
+    "phoneNumber": "9123456780",
+    "vehicleNumber": "KA01AB1234",
+    "available": true,
+    "rating": 4.5
+  }'
 ```
+
+### 4. Create a shipment
+
+The shipping amount is calculated by the server from `parcel.weight` and `parcel.fragile` — do **not** send `amount`. Customer, warehouse, and delivery agent are referenced by their IDs inside nested objects.
+
+```bash
+curl -X POST http://localhost:8080/api/shipments \
+  -H "Content-Type: application/json" \
+  -d '{
+    "trackingNumber": "TRK-100001",
+    "source": "Bengaluru",
+    "destination": "Mumbai",
+    "deliveryDate": "2026-12-25",
+    "customer": { "customerId": 1 },
+    "warehouse": { "warehouseId": 1 },
+    "deliveryAgent": { "deliveryId": 1 },
+    "payment": { "paymentType": "UPI" },
+    "parcel": {
+      "parcelType": "ELECTRONICS",
+      "fragile": false,
+      "weight": 3
+    }
+  }'
+```
+
+**Response `201 Created`** (abbreviated)
 
 ```json
 {
-  "customerName": "Asha Rao",
-  "customerEmail": "asha@example.com",
-  "customerPhoneNumber": "9876543210",
-  "customerAddress": "12 MG Road, Bengaluru"
-}
-```
-
-### Create a shipment
-
-The shipping amount is calculated on the server from `weight` and
-`parcel.fragile`; it must **not** be sent by the client.
-
-```http
-POST http://localhost:8080/api/v1/shipments
-Content-Type: application/json
-```
-
-```json
-{
-  "trackingNumber": "TRK-100001",
-  "source": "Bengaluru",
-  "destination": "Mumbai",
-  "weight": 3,
-  "deliveryDate": "2026-12-20",
-  "customerId": 1,
-  "warehouseId": 1,
-  "deliveryAgentId": 1,
-  "payment": {
-    "paymentType": "UPI"
-  },
-  "parcel": {
-    "parcelType": "ELECTRONICS",
-    "fragile": false,
-    "dimension": 2.5
+  "statusCode": 201,
+  "message": "Shipment created successfully.",
+  "data": {
+    "shipmentId": 1,
+    "trackingNumber": "TRK-100001",
+    "source": "Bengaluru",
+    "destination": "Mumbai",
+    "shipmentDateTime": "2026-12-20T03:16:00",
+    "deliveryDate": "2026-12-25",
+    "status": "PENDING",
+    "customer": { "customerId": 1, "customerName": "Asha Rao" },
+    "warehouse": { "warehouseId": 1, "warehouseName": "Bengaluru Central" },
+    "deliveryAgent": { "deliveryId": 1, "name": "Ravi Kumar" },
+    "payment": {
+      "paymentId": 1,
+      "amount": 200.00,
+      "paymentType": "UPI",
+      "paymentStatus": "PENDING",
+      "paymentDateTime": "2026-12-20T03:16:00",
+      "shipmentId": 1
+    },
+    "parcel": {
+      "parcelId": 1,
+      "parcelType": "ELECTRONICS",
+      "fragile": false,
+      "weight": 3,
+      "shipmentId": 1
+    }
   }
 }
 ```
 
-### Update shipment status
+### 5. Update shipment status
 
-```http
-PATCH http://localhost:8080/api/v1/shipments/1/status
-Content-Type: application/json
+```bash
+curl -X PATCH http://localhost:8080/api/shipments/1/status \
+  -H "Content-Type: application/json" \
+  -d '{ "status": "PICKED_UP" }'
 ```
+
+### 6. Reassign the delivery agent or warehouse
+
+```bash
+curl -X PATCH http://localhost:8080/api/shipments/1/delivery-agent \
+  -H "Content-Type: application/json" \
+  -d '{ "deliveryId": 2 }'
+
+curl -X PATCH http://localhost:8080/api/shipments/1/warehouse \
+  -H "Content-Type: application/json" \
+  -d '{ "warehouseId": 2 }'
+```
+
+### 7. Add a tracking event
+
+```bash
+curl -X POST http://localhost:8080/api/shipments/1/tracking-history \
+  -H "Content-Type: application/json" \
+  -d '{
+    "location": "Bengaluru hub",
+    "remarks": "Parcel picked up by courier",
+    "trackingStatus": "PICKED_UP"
+  }'
+```
+
+### 8. Update payment status
+
+```bash
+curl -X PATCH http://localhost:8080/api/payments/1/status \
+  -H "Content-Type: application/json" \
+  -d '{ "paymentStatus": "SUCCESS" }'
+```
+
+### 9. Search & filters
+
+```bash
+# Find a shipment by tracking number
+curl http://localhost:8080/api/shipments/tracking/TRK-100001
+
+# Tracking timeline for a tracking number
+curl http://localhost:8080/api/tracking-history/tracking/TRK-100001
+
+# Shipments from Bengaluru to Mumbai
+curl "http://localhost:8080/api/shipments/route?source=Bengaluru&destination=Mumbai"
+
+# Shipments by status
+curl http://localhost:8080/api/shipments/status/IN_TRANSIT
+
+# Warehouses in a city (case-insensitive)
+curl "http://localhost:8080/api/warehouses?location=Bengaluru"
+
+# Warehouses with capacity greater than 100
+curl "http://localhost:8080/api/warehouses?capacity=100"
+
+# Delivery agents with rating greater than 4.0
+curl http://localhost:8080/api/delivery-agents/by-rating/4.0
+```
+
+### 10. Partial update (PATCH)
+
+Only the fields present in the request body are updated.
+
+```bash
+curl -X PATCH http://localhost:8080/api/customers/1 \
+  -H "Content-Type: application/json" \
+  -d '{ "customerAddress": "45 Church Street, Bengaluru" }'
+
+curl -X PATCH http://localhost:8080/api/warehouses/1 \
+  -H "Content-Type: application/json" \
+  -d '{ "capacity": 750 }'
+
+curl -X PATCH http://localhost:8080/api/delivery-agents/1 \
+  -H "Content-Type: application/json" \
+  -d '{ "available": false, "rating": 4.8 }'
+```
+
+---
+
+## 💰 Shipping Price Calculation
+
+The shipping amount is always calculated on the server by `PricingService` using `BigDecimal` (rounded `HALF_UP` to 2 decimal places):
+
+| Parcel weight | Base price |
+|---|---|
+| Up to 5 kg | ₹200 |
+| More than 5 kg and up to 10 kg | ₹400 |
+| More than 10 kg and up to 20 kg | ₹700 |
+| More than 20 kg | ₹50 × weight (e.g., 25 kg → ₹1,250) |
+| Fragile parcel | **+ ₹100** surcharge |
+
+> The new shipment's payment is created with status `PENDING` and the calculated amount.
+
+---
+
+## 🔄 Shipment Status Lifecycle
+
+```text
+PENDING ──► PICKED_UP ──► IN_TRANSIT ──► OUT_FOR_DELIVERY ──► DELIVERED
+   │            │             │                 │
+   └────────────┴─────────────┴─────────────────┴──────────────► CANCELLED
+```
+
+- Forward transitions follow the chain exactly: `PENDING → PICKED_UP → IN_TRANSIT → OUT_FOR_DELIVERY → DELIVERED`.
+- `CANCELLED` is allowed from any non-terminal status (`PENDING`, `PICKED_UP`, `IN_TRANSIT`, `OUT_FOR_DELIVERY`).
+- `DELIVERED` and `CANCELLED` are **terminal** — no further status changes are allowed.
+- Setting the same status again, or making a transition that is not allowed, returns `409 Conflict`.
+- Reassigning the delivery agent or warehouse is also blocked once a shipment is `DELIVERED` or `CANCELLED`.
+- Assigning the same delivery agent or warehouse again, or assigning an unavailable agent, returns `409 Conflict`.
+
+**Payment statuses:** `PENDING`, `SUCCESS`, `FAILED`, `REFUNDED` — updated only through the dedicated `PATCH /api/payments/{paymentId}/status` endpoint.
+
+---
+
+## 📏 Validation & Business Rules
+
+| Area | Rule |
+|---|---|
+| **Customer** | Name required (max 100 chars); email must be valid (max 255) and unique; phone must be exactly 10 digits and unique; address required (max 255). |
+| **Warehouse** | Name required (max 100); location required (max 255); capacity must be positive; phone must be exactly 10 digits and unique. |
+| **Warehouse search** | Provide either `location` or `capacity` — not both. |
+| **Delivery agent** | Name required (max 100); phone exactly 10 digits and unique; vehicle number 4–20 letters/digits/hyphens and unique; `available` required; rating between `0.0` and `5.0`. |
+| **Shipment** | Tracking number required, 6–30 letters/digits/hyphens, unique; source and destination required (max 255); delivery date required and must be **today or later**; customer, warehouse, and delivery agent must exist; agent must be available. |
+| **Parcel** | Parcel type required; `fragile` required; weight required and greater than zero. |
+| **Payment** | Payment type required; amount and payment date are server-controlled; status starts as `PENDING`. |
+| **Tracking history** | Location required (max 255); remarks required (max 1000); tracking status required. |
+| **Deletion rules** | A customer, warehouse, or delivery agent with shipments cannot be deleted (`409`). A parcel or payment linked to a shipment cannot be deleted (`409`). Deleting a shipment cascades to its parcel, payment, and tracking history. |
+| **PATCH updates** | Only non-null fields are copied, uniqueness is re-checked, and entity validation runs after merging (`400` on violation). |
+
+---
+
+## ⚠️ Error Handling
+
+All errors are returned in the `ResponseStructure` envelope with `data: null` by `GlobalExceptionHandler`.
+
+| Exception | HTTP Status | Example message |
+|---|---|---|
+| `ResourceNotFoundException` | `404 Not Found` | `Customer not found with id: 999999` |
+| `DuplicateResourceException` | `409 Conflict` | `Customer email is already in use.` |
+| `InvalidStatusException` | `409 Conflict` | `Cannot change shipment status from PICKED_UP to DELIVERED.` |
+| `ResourceInUseException` | `409 Conflict` | `Customer cannot be deleted because shipments are assigned to it.` |
+| `AgentUnavailableException` | `409 Conflict` | `Delivery agent is not available.` |
+| `InvalidInputException` | `400 Bad Request` | `Delivery date must be today or later.` |
+| `MethodArgumentNotValidException` | `400 Bad Request` | `Customer email must be valid` |
+| `HttpMessageNotReadableException` | `400 Bad Request` | `Request body is missing or not valid JSON.` |
+| `MethodArgumentTypeMismatchException` | `400 Bad Request` | `Invalid value for rating.` |
+| `DataIntegrityViolationException` | `409 Conflict` | `Request conflicts with existing data.` |
+| `Exception` (fallback) | `500 Internal Server Error` | `Something went wrong. Please try again.` |
+
+**Error example (`404`)**
 
 ```json
 {
-  "status": "PICKED_UP"
+  "statusCode": 404,
+  "message": "Customer not found with id: 999999",
+  "data": null
 }
 ```
 
-### Add a tracking event
-
-```http
-POST http://localhost:8080/api/v1/shipments/1/tracking-history
-Content-Type: application/json
-```
+**Conflict example (`409`)**
 
 ```json
 {
-  "location": "Bengaluru hub",
-  "remarks": "Parcel picked up by courier",
-  "trackingStatus": "PICKED_UP"
+  "statusCode": 409,
+  "message": "Cannot change shipment status from PICKED_UP to DELIVERED.",
+  "data": null
 }
 ```
 
 ---
 
-## 8. Validation rules (highlights)
+## 🧪 Tests
 
-- Email must be a valid address; phone numbers must be 10 digits.
-- Customer email and phone number are unique.
-- Warehouse phone number is unique; capacity must be positive.
-- Delivery agent phone/vehicle numbers are unique; rating is between 0 and 5.
-- Tracking number: 6–30 letters, digits or hyphens, unique.
-- Shipment weight > 0; delivery date must be today or later.
-- Only available delivery agents can be assigned.
-- Shipment status changes follow the lifecycle above; terminal states cannot change.
-- Payment status can only be updated through the dedicated endpoint.
-- Resources referenced by shipments cannot be deleted.
-
----
-
-## 9. Tests
-
-```bat
+```powershell
 .\mvnw.cmd test
 ```
 
-Tests use an in-memory H2 database in MySQL compatibility mode, so MySQL is not
-required to run them.
+The project ships with **19 tests** that run against an in-memory **H2** database in MySQL compatibility mode (profile `test`), so MySQL is not required to run them:
+
+| Test class | Tests | What it covers |
+|---|---|---|
+| `PricingServiceTest` | 6 | Weight slabs, fragile surcharge, per-kg pricing above 20 kg, invalid weight |
+| `ShipmentStatusTest` | 3 | Valid transitions, cancellation before delivery, rejection of invalid/terminal transitions |
+| `CustomerApiIntegrationTest` | 7 | Create customer (`201` + `Location`), validation errors (`400`), duplicate email (`409`), not found (`404`), blank email on PATCH, listing, actuator health |
+| `ShipmentApiIntegrationTest` | 2 | Full shipment creation with server-side pricing & timestamps, status transition + invalid transition (`409`), tracking event creation, delete protection (`409`), cascade delete, unavailable agent (`409`) |
+| `CourierLogisticTrackingSystemApplicationTests` | 1 | Spring context loads |
+
+> Last run: **19 tests, 0 failures, 0 errors** — `BUILD SUCCESS`.
 
 ---
 
-## 10. Project structure
+## 🗺️ Roadmap
 
-```
-src/main/java/com/logistic/courier
-├── config/       CORS, OpenAPI and Spring Security configuration
-├── controller/   REST controllers (/api/v1)
-├── dto/          Request/response records + validation
-├── entity/       JPA entities and enums
-├── exception/    Domain exceptions + RFC 9457 handler
-├── mapper/       Entity-to-DTO mappers
-├── repository/   Spring Data JPA repositories
-└── service/      Business logic and transaction boundaries
-```
+- [ ] Add **Spring Security + JWT** authentication and role-based authorization (`ADMIN`, `AGENT`, `CUSTOMER`)
+- [ ] Add **pagination and sorting** to list endpoints
+- [ ] Introduce **DTOs and mappers** to decouple API models from JPA entities
+- [ ] Add **Flyway / Liquibase** migrations for production schema management
+- [ ] Add **Dockerfile** and **docker-compose** (API + MySQL) for one-command setup
+- [ ] Add richer **OpenAPI annotations** (`@Tag`, `@Operation`, `@ApiResponse`) and example payloads
+- [ ] Add **Testcontainers**-based integration tests against real MySQL
+- [ ] Automatically record a tracking event when shipment status changes
+- [ ] Add caching (Redis) and rate limiting for high-traffic endpoints
 
 ---
 
-## Author
+## 👨‍💻 Author
 
-**Akshay**
+**Akshay Kumar**
+
+- GitHub: [@AKXY006](https://github.com/AKXY006)
+- LinkedIn: [Akshay Kumar](https://www.linkedin.com/in/akshay-kumar-4396a8361/)
+- Email: [ak144336@gmail.com](mailto:ak144336@gmail.com)
+
+---
+
+⭐ If you find this project useful, consider giving it a star!
