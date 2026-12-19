@@ -1,465 +1,286 @@
 package com.logistic.courier.service;
 
+import java.net.URI;
 import java.time.LocalDate;
 import java.util.List;
-import java.util.Optional;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.logistic.courier.entity.Customer;
 import com.logistic.courier.entity.DeliveryAgent;
-import com.logistic.courier.entity.Package;
+import com.logistic.courier.entity.Parcel;
 import com.logistic.courier.entity.Payment;
+import com.logistic.courier.entity.PaymentStatus;
 import com.logistic.courier.entity.Shipment;
 import com.logistic.courier.entity.ShipmentStatus;
 import com.logistic.courier.entity.TrackingHistory;
+import com.logistic.courier.entity.TrackingStatus;
 import com.logistic.courier.entity.Warehouse;
-
-import com.logistic.courier.exception.ActiveStatusException;
+import com.logistic.courier.exception.AgentUnavailableException;
 import com.logistic.courier.exception.DuplicateResourceException;
 import com.logistic.courier.exception.InvalidInputException;
+import com.logistic.courier.exception.InvalidStatusException;
 import com.logistic.courier.exception.ResourceNotFoundException;
-
 import com.logistic.courier.repository.CustomerRepository;
 import com.logistic.courier.repository.DeliveryAgentRepository;
 import com.logistic.courier.repository.ShipmentRepository;
 import com.logistic.courier.repository.WarehouseRepository;
-
 import com.logistic.courier.util.ResponseStructure;
 
+import lombok.RequiredArgsConstructor;
+
 @Service
+@RequiredArgsConstructor
 public class ShipmentService {
-	
-	@Autowired
-	private ShipmentRepository shipmentRepository;
-	
-	@Autowired
-	private CustomerRepository customerRepository;
-	
-	@Autowired
-	private DeliveryAgentRepository deliveryAgentRepository;
-
-	@Autowired
-	private WarehouseRepository warehouseRepository;
-	
-	public ResponseEntity<ResponseStructure<Shipment>> saveShipment(Shipment shipment) {
-
-	    Optional<Shipment> optionalShipment = shipmentRepository.findByTrackingNumber(shipment.getTrackingNumber());
 
-	    if (optionalShipment.isPresent()) {
-	        throw new DuplicateResourceException("Tracking Number Already Exists.");
-	    }
-
-	    if (shipment.getCustomer() == null) {
-	        throw new InvalidInputException("Customer is mandatory.");
-	    }
-
-	    if (shipment.getCustomer().getCustomerId() == null) {
-	        throw new InvalidInputException("Customer Id is mandatory.");
-	    }
-
-	    Optional<Customer> optionalCustomer =
-	            customerRepository.findById(shipment.getCustomer().getCustomerId());
-
-	    if (!optionalCustomer.isPresent()) {
-	        throw new ResourceNotFoundException("Customer Not Found.");
-	    }
-
-	    if (shipment.getWarehouse() == null) {
-	        throw new InvalidInputException("Warehouse is mandatory.");
-	    }
-
-	    if (shipment.getWarehouse().getWarehouseId() == null) {
-	        throw new InvalidInputException("Warehouse Id is mandatory.");
-	    }
-
-	    Optional<Warehouse> optionalWarehouse = warehouseRepository.findById(shipment.getWarehouse().getWarehouseId());
-
-	    if (!optionalWarehouse.isPresent()) {
-	        throw new ResourceNotFoundException("Warehouse Not Found.");
-	    }
-
-	    if (shipment.getDeliveryAgent() == null) {
-	        throw new InvalidInputException("Delivery Agent is mandatory.");
-	    }
-
-	    if (shipment.getDeliveryAgent().getDeliveryId() == null) {
-	        throw new InvalidInputException("Delivery Agent Id is mandatory.");
-	    }
-
-	    Optional<DeliveryAgent> optionalAgent = deliveryAgentRepository.findById(shipment.getDeliveryAgent().getDeliveryId());
-
-	    if (!optionalAgent.isPresent()) {
-	        throw new ResourceNotFoundException("Delivery Agent Not Found.");
-	    }
-
-	    DeliveryAgent deliveryAgent = optionalAgent.get();
-
-	    if (!deliveryAgent.getAvailabilityStatus()) {
-	        throw new ActiveStatusException("Delivery Agent is not available.");
-	    }
-
-	    if (shipment.getPackageEntity() == null) {
-	        throw new InvalidInputException("Package Details are mandatory.");
-	    }
-
-	    if (shipment.getPackageEntity().getPackageType() == null) {
-	        throw new InvalidInputException("Package Type is mandatory.");
-	    }
-
-	    if (shipment.getPackageEntity().getFragile() == null) {
-	        throw new InvalidInputException("Fragile field is mandatory.");
-	    }
-
-	    if (shipment.getPackageEntity().getDimension() == null) {
-	        throw new InvalidInputException("Dimension is mandatory.");
-	    }
-
-	    if (shipment.getPayment() == null) {
-	        throw new InvalidInputException("Payment Details are mandatory.");
-	    }
-
-	    if (shipment.getPayment().getPaymentType() == null) {
-	        throw new InvalidInputException("Payment Type is mandatory.");
-	    }
-
-	    if (shipment.getPayment().getPaymentStatus() == null) {
-	        throw new InvalidInputException("Payment Status is mandatory.");
-	    }
-
-	    double amount = 0;
-
-	    if (shipment.getWeight() <= 5) {
-	        amount = 200;
-	    } else if (shipment.getWeight() <= 10) {
-	        amount = 400;
-	    } else if (shipment.getWeight() <= 20) {
-	        amount = 700;
-	    } else {
-	        amount = shipment.getWeight() * 50;
-	    }
-
-	    if (shipment.getPackageEntity().getFragile()) {
-	        amount += 100;
-	    }
-
-	    shipment.getPayment().setAmount(amount);
-
-	    shipment.setCustomer(optionalCustomer.get());
-	    shipment.setWarehouse(optionalWarehouse.get());
-	    shipment.setDeliveryAgent(deliveryAgent);
-
-	    Payment payment = shipment.getPayment();
-	    payment.setShipment(shipment);
-
-	    Package packageEntity = shipment.getPackageEntity();
-	    packageEntity.setShipment(shipment);
-
-
-	    Shipment savedShipment = shipmentRepository.save(shipment);
-
-	    ResponseStructure<Shipment> responseStructure = new ResponseStructure<>();
-
-	    responseStructure.setStatusCode(HttpStatus.CREATED.value());
-	    responseStructure.setMessage("Shipment Created Successfully.");
-	    responseStructure.setData(savedShipment);
-
-	    return new ResponseEntity<>(responseStructure, HttpStatus.CREATED);
-	}
-
-	public ResponseEntity<ResponseStructure<List<Shipment>>> findAllShipment() {
-		List<Shipment> allShipment = shipmentRepository.findAll();
-		
-		if(allShipment.isEmpty()) {
-			throw new ResourceNotFoundException("Shipment Not Exist");
-		}
-		
-		ResponseStructure<List<Shipment>> responseStructure = new ResponseStructure<>();
-		
-		responseStructure.setStatusCode(HttpStatus.OK.value());
-		responseStructure.setMessage("Shipment found successfully");
-		responseStructure.setData(allShipment);
-		
-		return new ResponseEntity<>(responseStructure,HttpStatus.OK);
-		
-	}
-
-	public ResponseEntity<ResponseStructure<Shipment>> findById(Integer id) {
-		
-		Optional<Shipment> optional = shipmentRepository.findById(id);
-		
-		if(optional.isEmpty()) {
-			throw new ResourceNotFoundException("Shipment id not found");
-		}
-		
-        ResponseStructure<Shipment> responseStructure = new ResponseStructure<>();
-		
-		responseStructure.setStatusCode(HttpStatus.OK.value());
-		responseStructure.setMessage("Shipment found successfully");
-		responseStructure.setData(optional.get());
-		
-		return new ResponseEntity<>(responseStructure,HttpStatus.OK);
-	}
-
-	public ResponseEntity<ResponseStructure<Shipment>> findByTrackingNumber(String trackingNumber) {
-       Optional<Shipment> optional = shipmentRepository.findByTrackingNumber(trackingNumber);
-		
-		if(optional.isEmpty()) {
-			throw new ResourceNotFoundException("Shipment Tracking number not found");
-		}
-		
-        ResponseStructure<Shipment> responseStructure = new ResponseStructure<>();
-		
-		responseStructure.setStatusCode(HttpStatus.OK.value());
-		responseStructure.setMessage("Shipment found successfully");
-		responseStructure.setData(optional.get());
-		
-		return new ResponseEntity<>(responseStructure,HttpStatus.OK);
-	}
-
-	public ResponseEntity<ResponseStructure<Shipment>> updateShipment(Integer id, ShipmentStatus shipmentStatus) {
-
-	    Optional<Shipment> optionalShipment = shipmentRepository.findById(id);
-
-	    if (optionalShipment.isEmpty()) {
-	        throw new ResourceNotFoundException("Shipment Not Found.");
-	    }
-
-	    if (shipmentStatus == null) {
-	        throw new InvalidInputException("Shipment Status is mandatory.");
-	    }
-
-	    Shipment shipment = optionalShipment.get();
-
-	    if (shipment.getStatus() == shipmentStatus) {
-	        throw new DuplicateResourceException("Shipment is already in " + shipmentStatus + " status.");
-	    }
-
-	    shipment.setStatus(shipmentStatus);
-
-	    Shipment updatedShipment = shipmentRepository.save(shipment);
-
-	    ResponseStructure<Shipment> responseStructure = new ResponseStructure<>();
-
-	    responseStructure.setStatusCode(HttpStatus.OK.value());
-	    responseStructure.setMessage("Shipment Status Updated Successfully.");
-	    responseStructure.setData(updatedShipment);
-
-	    return new ResponseEntity<>(responseStructure, HttpStatus.OK);
-	}
-
-	public ResponseEntity<ResponseStructure<Shipment>> assignDeliveryAgent(Integer shipmentId, Integer deliveryId) {
-
-	    Optional<Shipment> optionalShipment = shipmentRepository.findById(shipmentId);
-
-	    if (optionalShipment.isEmpty()) {
-	        throw new ResourceNotFoundException("Shipment Not Found.");
-	    }
-
-	    Optional<DeliveryAgent> optionalDeliveryAgent = deliveryAgentRepository.findById(deliveryId);
-
-	    if (optionalDeliveryAgent.isEmpty()) {
-	        throw new ResourceNotFoundException("Delivery Agent Not Found.");
-	    }
-
-	    Shipment shipment = optionalShipment.get();
-	    DeliveryAgent deliveryAgent = optionalDeliveryAgent.get();
-
-	    if (!deliveryAgent.getAvailabilityStatus()) {
-	        throw new ActiveStatusException("Delivery Agent is not available.");
-	    }
-
-	    shipment.setDeliveryAgent(deliveryAgent);
-
-	    Shipment updatedShipment = shipmentRepository.save(shipment);
-
-	    ResponseStructure<Shipment> responseStructure = new ResponseStructure<>();
-
-	    responseStructure.setStatusCode(HttpStatus.OK.value());
-	    responseStructure.setMessage("Delivery Agent Assigned Successfully.");
-	    responseStructure.setData(updatedShipment);
-
-	    return new ResponseEntity<>(responseStructure, HttpStatus.OK);
-	}
-
-	public ResponseEntity<ResponseStructure<Shipment>> assignWarehouse(Integer shipmentId, Integer warehouseId) {
-
-	    Optional<Shipment> optionalShipment = shipmentRepository.findById(shipmentId);
-
-	    if (optionalShipment.isEmpty()) {
-	        throw new ResourceNotFoundException("Shipment Not Found.");
-	    }
-
-	    Optional<Warehouse> optionalWarehouse = warehouseRepository.findById(warehouseId);
-
-	    if (optionalWarehouse.isEmpty()) {
-	        throw new ResourceNotFoundException("Warehouse Not Found.");
-	    }
-
-	    Shipment shipment = optionalShipment.get();
-	    Warehouse warehouse = optionalWarehouse.get();
-
-	    if (shipment.getWarehouse() != null
-	            && shipment.getWarehouse().getWarehouseId().equals(warehouseId)) {
-	        throw new DuplicateResourceException("Warehouse is already assigned to this shipment.");
-	    }
-
-	    shipment.setWarehouse(warehouse);
-
-	    Shipment updatedShipment = shipmentRepository.save(shipment);
-
-	    ResponseStructure<Shipment> responseStructure = new ResponseStructure<>();
-
-	    responseStructure.setStatusCode(HttpStatus.OK.value());
-	    responseStructure.setMessage("Warehouse Assigned Successfully.");
-	    responseStructure.setData(updatedShipment);
-
-	    return new ResponseEntity<>(responseStructure, HttpStatus.OK);
-	}
-
-	public ResponseEntity<ResponseStructure<String>> deleteById(Integer id) {
-		
-           Optional<Shipment> optional = shipmentRepository.findById(id);
-		
-		if(optional.isEmpty()) {
-			throw new ResourceNotFoundException("Shipment id not found");
-		}
-		
-		   shipmentRepository.deleteById(id);
-		   
-        ResponseStructure<String> responseStructure = new ResponseStructure<>();
-		
-		responseStructure.setStatusCode(HttpStatus.OK.value());
-		responseStructure.setMessage("Shipment deleted successfully");
-		responseStructure.setData("success");
-		
-		return new ResponseEntity<>(responseStructure,HttpStatus.OK);
-      
-	}
-
-	public ResponseEntity<ResponseStructure<List<Shipment>>> findCustomerById(Integer customerId) {
-		 List<Shipment> shipmentList = shipmentRepository.findByCustomerCustomerId(customerId);
-
-		    if (shipmentList.isEmpty()) {
-		        throw new ResourceNotFoundException("No Shipment Found For Customer Id : " + customerId);
-		    }
-
-		    ResponseStructure<List<Shipment>> responseStructure = new ResponseStructure<>();
-
-		    responseStructure.setStatusCode(HttpStatus.OK.value());
-		    responseStructure.setMessage("Shipments Found Successfully.");
-		    responseStructure.setData(shipmentList);
-
-		    return new ResponseEntity<>(responseStructure, HttpStatus.OK);
-	}
-
-	public ResponseEntity<ResponseStructure<List<Shipment>>> findByWarehouseId(Integer warehouseId) {
-		List<Shipment> shipments = shipmentRepository.findByWarehouseWarehouseId(warehouseId);
-		
-		if(shipments.isEmpty()) {
-			throw new ResourceNotFoundException("no shipment found for warehouse id");
-		}
-		
-		 ResponseStructure<List<Shipment>> responseStructure = new ResponseStructure<>();
-
-		    responseStructure.setStatusCode(HttpStatus.OK.value());
-		    responseStructure.setMessage("Shipments Found Successfully.");
-		    responseStructure.setData(shipments);
-
-		    return new ResponseEntity<>(responseStructure, HttpStatus.OK);
-		
-		
-	}
-
-	public ResponseEntity<ResponseStructure<List<Shipment>>> findByDeliveryAgentId(Integer deliveryId) {
-		List<Shipment> shipments = shipmentRepository.findByDeliveryAgentDeliveryId(deliveryId);
-		
-		if(shipments.isEmpty()) {
-			throw new ResourceNotFoundException("no shipment found for delivery agent id");
-		}
-		
-		 ResponseStructure<List<Shipment>> responseStructure = new ResponseStructure<>();
-
-		    responseStructure.setStatusCode(HttpStatus.OK.value());
-		    responseStructure.setMessage("Shipments Found Successfully.");
-		    responseStructure.setData(shipments);
-
-		    return new ResponseEntity<>(responseStructure, HttpStatus.OK);
-	}
-
-	public ResponseEntity<ResponseStructure<List<Shipment>>> findByStatus(ShipmentStatus status) {
-	 List<Shipment> shipments = shipmentRepository.findByStatus(status);
-	 
-	 if(shipments.isEmpty()) {
-			throw new ResourceNotFoundException("no shipment found for status "+ status);
-		}
-		
-		 ResponseStructure<List<Shipment>> responseStructure = new ResponseStructure<>();
-
-		    responseStructure.setStatusCode(HttpStatus.OK.value());
-		    responseStructure.setMessage("Shipments Found Successfully.");
-		    responseStructure.setData(shipments);
-
-		    return new ResponseEntity<>(responseStructure, HttpStatus.OK);
-	}
-
-	public ResponseEntity<ResponseStructure<List<Shipment>>> findBySourceAndDestination(String source, String destination) {
-
-	    List<Shipment> shipments = shipmentRepository.findBySourceAndDestination(source, destination);
-
-	    if (shipments.isEmpty()) {
-	        throw new ResourceNotFoundException("No Shipment Found From " + source + " To " + destination);
-	    }
-
-	    ResponseStructure<List<Shipment>> responseStructure = new ResponseStructure<>();
-
-	    responseStructure.setStatusCode(HttpStatus.OK.value());
-	    responseStructure.setMessage("Shipments Found Successfully.");
-	    responseStructure.setData(shipments);
-
-	    return new ResponseEntity<>(responseStructure, HttpStatus.OK);
-	}
-
-	public ResponseEntity<ResponseStructure<List<Shipment>>> findByDeliveryDate(LocalDate deliveryDate) {
-
-	    List<Shipment> shipments = shipmentRepository.findByDeliveryDate(deliveryDate);
-
-	    if (shipments.isEmpty()) {
-	        throw new ResourceNotFoundException("No Shipment Found For Delivery Date : " + deliveryDate);
-	    }
-
-	    ResponseStructure<List<Shipment>> responseStructure = new ResponseStructure<>();
-
-	    responseStructure.setStatusCode(HttpStatus.OK.value());
-	    responseStructure.setMessage("Shipments Found Successfully.");
-	    responseStructure.setData(shipments);
-
-	    return new ResponseEntity<>(responseStructure, HttpStatus.OK);
-	}
-	
-	public ResponseEntity<ResponseStructure<List<Shipment>>> findByPagination(int pageNumber, int pageSize) {
-
-	    Pageable pageable = PageRequest.of(pageNumber, pageSize);
-
-	    Page<Shipment> page = shipmentRepository.findAll(pageable);
-
-	    if (page.isEmpty()) {
-	        throw new ResourceNotFoundException("No Shipment Found.");
-	    }
-
-	    ResponseStructure<List<Shipment>> responseStructure = new ResponseStructure<>();
-
-	    responseStructure.setStatusCode(HttpStatus.OK.value());
-	    responseStructure.setMessage("Shipments Retrieved Successfully.");
-	    responseStructure.setData(page.getContent());
-
-	    return new ResponseEntity<>(responseStructure, HttpStatus.OK);
-	}
-	
+    private final ShipmentRepository shipmentRepository;
+    private final CustomerRepository customerRepository;
+    private final WarehouseRepository warehouseRepository;
+    private final DeliveryAgentRepository deliveryAgentRepository;
+    private final PricingService pricingService;
+
+    /**
+     * The client sends the shipment as a JSON object with nested
+     * customer / warehouse / deliveryAgent objects that contain only their ids.
+     * Payment, parcel and the first tracking event are completed on the server.
+     */
+    @Transactional
+    public ResponseEntity<ResponseStructure<Shipment>> create(Shipment request) {
+        if (shipmentRepository.existsByTrackingNumber(request.getTrackingNumber())) {
+            throw new DuplicateResourceException("Tracking number already exists.");
+        }
+        if (request.getDeliveryDate().isBefore(LocalDate.now())) {
+            throw new InvalidInputException("Delivery date must be today or later.");
+        }
+        if (request.getCustomer() == null || request.getCustomer().getCustomerId() == null) {
+            throw new InvalidInputException("Customer id is required.");
+        }
+        if (request.getWarehouse() == null || request.getWarehouse().getWarehouseId() == null) {
+            throw new InvalidInputException("Warehouse id is required.");
+        }
+        if (request.getDeliveryAgent() == null
+                || request.getDeliveryAgent().getDeliveryId() == null) {
+            throw new InvalidInputException("Delivery agent id is required.");
+        }
+
+        Customer customer = getCustomer(request.getCustomer().getCustomerId());
+        Warehouse warehouse = getWarehouse(request.getWarehouse().getWarehouseId());
+        DeliveryAgent agent = getAgent(request.getDeliveryAgent().getDeliveryId());
+
+        if (!Boolean.TRUE.equals(agent.getAvailable())) {
+            throw new AgentUnavailableException("Delivery agent is not available.");
+        }
+
+        Payment payment = request.getPayment();
+        payment.setPaymentId(null);
+        payment.setPaymentStatus(PaymentStatus.PENDING);
+        payment.setAmount(pricingService.calculateShippingCost(
+                request.getParcel().getWeight(),
+                Boolean.TRUE.equals(request.getParcel().getFragile())));
+
+        Parcel parcel = request.getParcel();
+        parcel.setParcelId(null);
+
+        // The server owns these values, never the client.
+        request.setShipmentId(null);
+        request.setStatus(ShipmentStatus.PENDING);
+        request.setCustomer(customer);
+        request.setWarehouse(warehouse);
+        request.setDeliveryAgent(agent);
+
+        payment.setShipment(request);
+        parcel.setShipment(request);
+
+        // The create flow records the first tracking event automatically.
+        TrackingHistory initialEvent = new TrackingHistory();
+        initialEvent.setLocation(request.getSource());
+        initialEvent.setRemarks("Shipment created.");
+        initialEvent.setTrackingStatus(TrackingStatus.SHIPMENT_CREATED);
+        request.addTrackingHistory(initialEvent);
+
+        Shipment saved = shipmentRepository.saveAndFlush(request);
+        return ResponseEntity
+                .created(URI.create("/api/shipments/" + saved.getShipmentId()))
+                .body(new ResponseStructure<>(HttpStatus.CREATED.value(),
+                        "Shipment created successfully.", saved));
+    }
+
+    @Transactional(readOnly = true)
+    public ResponseEntity<ResponseStructure<List<Shipment>>> findAll() {
+        return ok("Shipments retrieved successfully.", shipmentRepository.findAll());
+    }
+
+    @Transactional(readOnly = true)
+    public ResponseEntity<ResponseStructure<Shipment>> findById(Integer shipmentId) {
+        return ok("Shipment retrieved successfully.", getShipment(shipmentId));
+    }
+
+    @Transactional(readOnly = true)
+    public ResponseEntity<ResponseStructure<Shipment>> findByTrackingNumber(String trackingNumber) {
+        Shipment shipment = shipmentRepository.findByTrackingNumber(trackingNumber)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Shipment not found with tracking number: " + trackingNumber));
+        return ok("Shipment retrieved successfully.", shipment);
+    }
+
+    @Transactional(readOnly = true)
+    public ResponseEntity<ResponseStructure<List<Shipment>>> findByCustomer(Integer customerId) {
+        return ok("Shipments retrieved successfully.",
+                shipmentRepository.findByCustomerCustomerId(customerId));
+    }
+
+    @Transactional(readOnly = true)
+    public ResponseEntity<ResponseStructure<List<Shipment>>> findByWarehouse(Integer warehouseId) {
+        return ok("Shipments retrieved successfully.",
+                shipmentRepository.findByWarehouseWarehouseId(warehouseId));
+    }
+
+    @Transactional(readOnly = true)
+    public ResponseEntity<ResponseStructure<List<Shipment>>> findByDeliveryAgent(
+            Integer deliveryAgentId) {
+
+        return ok("Shipments retrieved successfully.",
+                shipmentRepository.findByDeliveryAgentDeliveryId(deliveryAgentId));
+    }
+
+    @Transactional(readOnly = true)
+    public ResponseEntity<ResponseStructure<List<Shipment>>> findByStatus(ShipmentStatus status) {
+        return ok("Shipments retrieved successfully.", shipmentRepository.findByStatus(status));
+    }
+
+    @Transactional(readOnly = true)
+    public ResponseEntity<ResponseStructure<List<Shipment>>> findByRoute(
+            String source, String destination) {
+
+        return ok("Shipments retrieved successfully.",
+                shipmentRepository.findBySourceIgnoreCaseAndDestinationIgnoreCase(
+                        source, destination));
+    }
+
+    @Transactional(readOnly = true)
+    public ResponseEntity<ResponseStructure<List<Shipment>>> findByDeliveryDate(
+            LocalDate deliveryDate) {
+
+        return ok("Shipments retrieved successfully.",
+                shipmentRepository.findByDeliveryDate(deliveryDate));
+    }
+
+    @Transactional
+    public ResponseEntity<ResponseStructure<Shipment>> updateStatus(
+            Integer shipmentId, ShipmentStatus target) {
+
+        if (target == null) {
+            throw new InvalidInputException("Shipment status is required.");
+        }
+
+        Shipment shipment = getShipment(shipmentId);
+        ShipmentStatus current = shipment.getStatus();
+
+        if (current == target) {
+            throw new InvalidStatusException(
+                    "Shipment is already in " + target + " status.");
+        }
+        if (!current.canTransitionTo(target)) {
+            throw new InvalidStatusException(
+                    "Cannot change shipment status from " + current + " to " + target + ".");
+        }
+
+        shipment.setStatus(target);
+        Shipment updated = shipmentRepository.saveAndFlush(shipment);
+        return ok("Shipment status updated successfully.", updated);
+    }
+
+    @Transactional
+    public ResponseEntity<ResponseStructure<Shipment>> assignDeliveryAgent(
+            Integer shipmentId, Integer deliveryAgentId) {
+
+        if (deliveryAgentId == null) {
+            throw new InvalidInputException("Delivery agent id is required.");
+        }
+
+        Shipment shipment = getShipment(shipmentId);
+        ensureShipmentIsActive(shipment);
+
+        DeliveryAgent agent = getAgent(deliveryAgentId);
+        if (shipment.getDeliveryAgent().getDeliveryId().equals(agent.getDeliveryId())) {
+            throw new InvalidStatusException("Delivery agent is already assigned to this shipment.");
+        }
+        if (!Boolean.TRUE.equals(agent.getAvailable())) {
+            throw new AgentUnavailableException("Delivery agent is not available.");
+        }
+
+        shipment.setDeliveryAgent(agent);
+        Shipment updated = shipmentRepository.saveAndFlush(shipment);
+        return ok("Delivery agent assigned successfully.", updated);
+    }
+
+    @Transactional
+    public ResponseEntity<ResponseStructure<Shipment>> assignWarehouse(
+            Integer shipmentId, Integer warehouseId) {
+
+        if (warehouseId == null) {
+            throw new InvalidInputException("Warehouse id is required.");
+        }
+
+        Shipment shipment = getShipment(shipmentId);
+        ensureShipmentIsActive(shipment);
+
+        Warehouse warehouse = getWarehouse(warehouseId);
+        if (shipment.getWarehouse().getWarehouseId().equals(warehouse.getWarehouseId())) {
+            throw new InvalidStatusException("Warehouse is already assigned to this shipment.");
+        }
+
+        shipment.setWarehouse(warehouse);
+        Shipment updated = shipmentRepository.saveAndFlush(shipment);
+        return ok("Warehouse assigned successfully.", updated);
+    }
+
+    @Transactional
+    public ResponseEntity<ResponseStructure<String>> delete(Integer shipmentId) {
+        Shipment shipment = getShipment(shipmentId);
+        // Force the lazy collection to load so cascade removal also deletes
+        // tracking events that were created in a previous transaction.
+        shipment.getTrackingHistory().size();
+        shipmentRepository.delete(shipment);
+        return ok("Shipment deleted successfully.", "Shipment deleted successfully");
+    }
+
+    private void ensureShipmentIsActive(Shipment shipment) {
+        if (shipment.getStatus() == ShipmentStatus.DELIVERED
+                || shipment.getStatus() == ShipmentStatus.CANCELLED) {
+            throw new InvalidStatusException(
+                    "Shipment cannot be modified because it is already " + shipment.getStatus() + ".");
+        }
+    }
+
+    private Shipment getShipment(Integer shipmentId) {
+        return shipmentRepository.findById(shipmentId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Shipment not found with id: " + shipmentId));
+    }
+
+    private Customer getCustomer(Integer customerId) {
+        return customerRepository.findById(customerId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Customer not found with id: " + customerId));
+    }
+
+    private Warehouse getWarehouse(Integer warehouseId) {
+        return warehouseRepository.findById(warehouseId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Warehouse not found with id: " + warehouseId));
+    }
+
+    private DeliveryAgent getAgent(Integer deliveryAgentId) {
+        return deliveryAgentRepository.findById(deliveryAgentId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Delivery agent not found with id: " + deliveryAgentId));
+    }
+
+    private <T> ResponseEntity<ResponseStructure<T>> ok(String message, T data) {
+        return ResponseEntity.ok(new ResponseStructure<>(HttpStatus.OK.value(), message, data));
+    }
 }

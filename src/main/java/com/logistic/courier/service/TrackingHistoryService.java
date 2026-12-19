@@ -1,119 +1,98 @@
 package com.logistic.courier.service;
 
-
-
+import java.net.URI;
 import java.util.List;
-import java.util.Optional;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import com.logistic.courier.entity.Shipment;
 import com.logistic.courier.entity.TrackingHistory;
 import com.logistic.courier.entity.TrackingStatus;
-import com.logistic.courier.exception.InvalidInputException;
 import com.logistic.courier.exception.ResourceNotFoundException;
+import com.logistic.courier.repository.ShipmentRepository;
 import com.logistic.courier.repository.TrackingHistoryRepository;
 import com.logistic.courier.util.ResponseStructure;
 
+import lombok.RequiredArgsConstructor;
+
 @Service
+@RequiredArgsConstructor
 public class TrackingHistoryService {
-	
-	@Autowired
-	private TrackingHistoryRepository trackingHistoryRepository;
-	
-	public ResponseEntity<ResponseStructure<List<TrackingHistory>>> findAllHistory(){
-		
-		List<TrackingHistory> trackingHistories = trackingHistoryRepository.findAll();
-		if(trackingHistories.isEmpty()) {
-			throw new ResourceNotFoundException("No Tracking History Found");
-		}
-		
-		ResponseStructure<List<TrackingHistory>> responseStructure = new ResponseStructure<>();
-		
-		responseStructure.setStatusCode(HttpStatus.OK.value());
-		responseStructure.setMessage("tracking history found successfully");
-		responseStructure.setData(trackingHistories);
-		
-		return new ResponseEntity<>(responseStructure,HttpStatus.OK);
-	}
-	
-	
-	
-	    public ResponseEntity<ResponseStructure<TrackingHistory>> findById(Integer trackingHistoryId){
-		Optional<TrackingHistory> trackingHistory = trackingHistoryRepository.findById(trackingHistoryId);
-		if(trackingHistory.isEmpty()) {
-			throw new ResourceNotFoundException("Tracking history not found");
-		}
-		
-		ResponseStructure<TrackingHistory> responseStructure = new ResponseStructure<>();
-		
-		responseStructure.setStatusCode(HttpStatus.OK.value());
-		responseStructure.setMessage("tracking history found successfully");
-		responseStructure.setData(trackingHistory.get());
-		
-		return new ResponseEntity<>(responseStructure,HttpStatus.OK);
-	}
-	    
-	   
 
+    private final TrackingHistoryRepository trackingHistoryRepository;
+    private final ShipmentRepository shipmentRepository;
 
+    @Transactional(readOnly = true)
+    public ResponseEntity<ResponseStructure<List<TrackingHistory>>> findAll() {
+        return ok("Tracking history retrieved successfully.", trackingHistoryRepository.findAll());
+    }
 
-		public ResponseEntity<ResponseStructure<List<TrackingHistory>>> findByStatus(TrackingStatus trackingStatus) {
-			List<TrackingHistory> trackingHistory = trackingHistoryRepository.findByTrackingStatus(trackingStatus);
-			if(trackingHistory.isEmpty()) {
-				throw new ResourceNotFoundException("Tracking status not found");
-			}
-			
-			ResponseStructure<List<TrackingHistory>> responseStructure = new ResponseStructure<>();
-			
-			responseStructure.setStatusCode(HttpStatus.OK.value());
-			responseStructure.setMessage("tracking status found successfully");
-			responseStructure.setData(trackingHistory);
-			
-			return new ResponseEntity<>(responseStructure,HttpStatus.OK);
-		}
+    @Transactional(readOnly = true)
+    public ResponseEntity<ResponseStructure<TrackingHistory>> findById(
+            Integer trackingHistoryId) {
 
+        return ok("Tracking history retrieved successfully.", getHistory(trackingHistoryId));
+    }
 
+    @Transactional(readOnly = true)
+    public ResponseEntity<ResponseStructure<List<TrackingHistory>>> findByStatus(
+            TrackingStatus status) {
 
-		public ResponseEntity<ResponseStructure<List<TrackingHistory>>> findByTrackingNumber(String trackingNumber) {
+        return ok("Tracking history retrieved successfully.",
+                trackingHistoryRepository.findByTrackingStatus(status));
+    }
 
-		    List<TrackingHistory> trackingHistories = trackingHistoryRepository.findByShipmentTrackingNumber(trackingNumber);
+    @Transactional(readOnly = true)
+    public ResponseEntity<ResponseStructure<List<TrackingHistory>>> findByTrackingNumber(
+            String trackingNumber) {
 
-		    if (trackingHistories.isEmpty()) {
-		        throw new ResourceNotFoundException("No Tracking History Found With Tracking Number : " + trackingNumber);
-		    }
+        return ok("Tracking history retrieved successfully.",
+                trackingHistoryRepository.findByShipmentTrackingNumber(trackingNumber));
+    }
 
-		    ResponseStructure<List<TrackingHistory>> responseStructure = new ResponseStructure<>();
+    @Transactional(readOnly = true)
+    public ResponseEntity<ResponseStructure<List<TrackingHistory>>> findByShipmentId(
+            Integer shipmentId) {
 
-		    responseStructure.setStatusCode(HttpStatus.OK.value());
-		    responseStructure.setMessage("Tracking Histories Retrieved Successfully");
-		    responseStructure.setData(trackingHistories);
+        return ok("Tracking history retrieved successfully.",
+                trackingHistoryRepository.findByShipmentShipmentId(shipmentId));
+    }
 
-		    return new ResponseEntity<>(responseStructure, HttpStatus.OK);
-		}
+    @Transactional
+    public ResponseEntity<ResponseStructure<TrackingHistory>> create(
+            Integer shipmentId, TrackingHistory history) {
 
+        Shipment shipment = shipmentRepository.findById(shipmentId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Shipment not found with id: " + shipmentId));
 
-		public ResponseEntity<ResponseStructure<String>> deleteById(Integer id) {
+        // The database generates the id and the client must not attach another shipment.
+        history.setTrackingHistoryId(null);
+        shipment.addTrackingHistory(history);
 
-		    Optional<TrackingHistory> optional =  trackingHistoryRepository.findById(id);
+        TrackingHistory saved = trackingHistoryRepository.saveAndFlush(history);
+        return ResponseEntity
+                .created(URI.create("/api/tracking-history/" + saved.getTrackingHistoryId()))
+                .body(new ResponseStructure<>(HttpStatus.CREATED.value(),
+                        "Tracking history recorded successfully.", saved));
+    }
 
-		    if (optional.isEmpty()) {
-		        throw new ResourceNotFoundException("Tracking History Not Found With Id : " + id);
-		    }
+    @Transactional
+    public ResponseEntity<ResponseStructure<String>> delete(Integer trackingHistoryId) {
+        trackingHistoryRepository.delete(getHistory(trackingHistoryId));
+        return ok("Tracking history deleted successfully.", "Tracking history deleted successfully");
+    }
 
-		    trackingHistoryRepository.deleteById(id);
+    private TrackingHistory getHistory(Integer trackingHistoryId) {
+        return trackingHistoryRepository.findById(trackingHistoryId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Tracking history not found with id: " + trackingHistoryId));
+    }
 
-		    ResponseStructure<String> responseStructure = new ResponseStructure<>();
-
-		    responseStructure.setStatusCode(HttpStatus.OK.value());
-		    responseStructure.setMessage("Tracking History Deleted Successfully");
-		    responseStructure.setData("Success");
-
-		    return new ResponseEntity<>(responseStructure, HttpStatus.OK);
-		}
-	    
-	    
-	
+    private <T> ResponseEntity<ResponseStructure<T>> ok(String message, T data) {
+        return ResponseEntity.ok(new ResponseStructure<>(HttpStatus.OK.value(), message, data));
+    }
 }

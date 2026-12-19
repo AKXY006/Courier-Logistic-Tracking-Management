@@ -1,0 +1,15 @@
+spring:
+  jpa:
+    hibernate:
+      # In production the schema should be managed explicitly; set JPA_DDL_AUTO=update
+      # only when you intentionally want Hibernate to create/update the tables.
+      ddl-auto: ${JPA_DDL_AUTO:validate}
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: false
+
+logging:
+  level:
+    root: INFO
+    com.logistic.courier: INFO

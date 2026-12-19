@@ -1,98 +1,78 @@
 package com.logistic.courier.service;
 
 import java.util.List;
-import java.util.Optional;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.logistic.courier.entity.Payment;
 import com.logistic.courier.entity.PaymentStatus;
+import com.logistic.courier.exception.InvalidInputException;
+import com.logistic.courier.exception.InvalidStatusException;
+import com.logistic.courier.exception.ResourceInUseException;
 import com.logistic.courier.exception.ResourceNotFoundException;
 import com.logistic.courier.repository.PaymentRepository;
+import com.logistic.courier.repository.ShipmentRepository;
 import com.logistic.courier.util.ResponseStructure;
 
+import lombok.RequiredArgsConstructor;
 
 @Service
+@RequiredArgsConstructor
 public class PaymentService {
-	
-	@Autowired
-	private PaymentRepository paymentRepository;
-	
-	public ResponseEntity<ResponseStructure<List<Payment>>> findAllPayment(){
-		List<Payment> payments = paymentRepository.findAll();
-		
-		if(payments.isEmpty()) {
-			throw new ResourceNotFoundException("Payment Record not found");
-		}
-		
-		ResponseStructure<List<Payment>> responseStructure = new ResponseStructure<>();
-		
-		responseStructure.setStatusCode(HttpStatus.OK.value());
-		responseStructure.setMessage("Payment record successfully received");
-		responseStructure.setData(payments);
-		
-		return new ResponseEntity<>(responseStructure,HttpStatus.OK);
-		
-	}
-	
-	
-	public ResponseEntity<ResponseStructure<Payment>> findById(Integer paymentId){
-		Optional<Payment> optional= paymentRepository.findById(paymentId);
-		
-		if(optional.isEmpty()) {
-			throw new ResourceNotFoundException("id not found ");
-		}
-		
-		ResponseStructure<Payment> responseStructure = new ResponseStructure<>();
-		
-		responseStructure.setStatusCode(HttpStatus.OK.value());
-		responseStructure.setMessage("Payment record successfully received with id "+paymentId);
-		responseStructure.setData(optional.get());
-		
-		return new ResponseEntity<>(responseStructure,HttpStatus.OK);
-	}
-	
-	public ResponseEntity<ResponseStructure<Payment>> updateStatus(Integer paymentId, PaymentStatus paymentStatus){
-		Optional<Payment> optional = paymentRepository.findById(paymentId);
-		if(optional.isEmpty()) {
-			throw new ResourceNotFoundException("Payment Record Not Found With Id : " + paymentId);
-		}
-		
-		Payment payment = optional.get();
-		payment.setPaymentStatus(paymentStatus);
-		
-		 Payment updatedPayment = paymentRepository.save(payment);
-		
-		ResponseStructure<Payment> responseStructure = new ResponseStructure<>();
-		responseStructure.setStatusCode(HttpStatus.OK.value());
-		responseStructure.setMessage("payment status successfully update");
-		responseStructure.setData(updatedPayment);
-		
-		return new ResponseEntity<>(responseStructure,HttpStatus.OK);
-	}
-	
-	public ResponseEntity<ResponseStructure<String>> deleteById(Integer paymentId) {
 
-	    Optional<Payment> optional = paymentRepository.findById(paymentId);
+    private final PaymentRepository paymentRepository;
+    private final ShipmentRepository shipmentRepository;
 
-	    if (optional.isEmpty()) {
-	        throw new ResourceNotFoundException("Id not found");
-	    }
+    @Transactional(readOnly = true)
+    public ResponseEntity<ResponseStructure<List<Payment>>> findAll() {
+        return ok("Payments retrieved successfully.", paymentRepository.findAll());
+    }
 
-	    paymentRepository.deleteById(paymentId);
+    @Transactional(readOnly = true)
+    public ResponseEntity<ResponseStructure<Payment>> findById(Integer paymentId) {
+        return ok("Payment retrieved successfully.", getPayment(paymentId));
+    }
 
-	    ResponseStructure<String> responseStructure = new ResponseStructure<>();
+    @Transactional
+    public ResponseEntity<ResponseStructure<Payment>> updateStatus(
+            Integer paymentId, PaymentStatus status) {
 
-	    responseStructure.setStatusCode(HttpStatus.OK.value());
-	    responseStructure.setMessage("Payment record successfully deleted with id " + paymentId);
-	    responseStructure.setData("Payment deleted successfully");
+        if (status == null) {
+            throw new InvalidInputException("Payment status is required.");
+        }
 
-	    return new ResponseEntity<>(responseStructure, HttpStatus.OK);
-	}
-	
-	
+        Payment payment = getPayment(paymentId);
+        if (payment.getPaymentStatus() == status) {
+            throw new InvalidStatusException(
+                    "Payment is already in " + status + " status.");
+        }
 
+        payment.setPaymentStatus(status);
+        Payment updated = paymentRepository.saveAndFlush(payment);
+        return ok("Payment status updated successfully.", updated);
+    }
+
+    @Transactional
+    public ResponseEntity<ResponseStructure<String>> delete(Integer paymentId) {
+        Payment payment = getPayment(paymentId);
+        if (shipmentRepository.existsByPaymentPaymentId(paymentId)) {
+            throw new ResourceInUseException(
+                    "Payment cannot be deleted because it belongs to a shipment.");
+        }
+        paymentRepository.delete(payment);
+        return ok("Payment deleted successfully.", "Payment deleted successfully");
+    }
+
+    private Payment getPayment(Integer paymentId) {
+        return paymentRepository.findById(paymentId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Payment not found with id: " + paymentId));
+    }
+
+    private <T> ResponseEntity<ResponseStructure<T>> ok(String message, T data) {
+        return ResponseEntity.ok(new ResponseStructure<>(HttpStatus.OK.value(), message, data));
+    }
 }

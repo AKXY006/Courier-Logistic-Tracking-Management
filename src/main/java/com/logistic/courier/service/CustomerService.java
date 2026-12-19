@@ -1,256 +1,136 @@
 package com.logistic.courier.service;
 
+import java.net.URI;
 import java.util.List;
-import java.util.Map;
-import java.util.Optional;
+import java.util.Set;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.logistic.courier.entity.Customer;
-import com.logistic.courier.exception.ActiveStatusException;
 import com.logistic.courier.exception.DuplicateResourceException;
 import com.logistic.courier.exception.InvalidInputException;
+import com.logistic.courier.exception.ResourceInUseException;
 import com.logistic.courier.exception.ResourceNotFoundException;
 import com.logistic.courier.repository.CustomerRepository;
+import com.logistic.courier.repository.ShipmentRepository;
 import com.logistic.courier.util.ResponseStructure;
 
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.Validator;
+import lombok.RequiredArgsConstructor;
+
 @Service
+@RequiredArgsConstructor
 public class CustomerService {
-	
-	@Autowired
-	private CustomerRepository customerRepository;
-	
 
-	
-	//1)
-	    public ResponseEntity<ResponseStructure<List<Customer>>> saveCustomer(List<Customer> customers){
-	    	
-	    for(Customer customer : customers) {
-		Optional<Customer> optional = customerRepository.findByCustomerEmail(customer.getCustomerEmail());
-		
-		if(optional.isPresent()) {
-			throw new DuplicateResourceException("Email Already In Use");
-		}
-		
-		String phoneNumber = customer.getCustomerPhoneNumber();
+    private final CustomerRepository customerRepository;
+    private final ShipmentRepository shipmentRepository;
+    private final Validator validator;
 
-        if (phoneNumber == null || phoneNumber.length() != 10) {
-            throw new InvalidInputException("Phone Number Must Be Exactly 10 Digits");
+    @Transactional
+    public ResponseEntity<ResponseStructure<Customer>> create(Customer customer) {
+        if (customerRepository.existsByCustomerEmail(customer.getCustomerEmail())) {
+            throw new DuplicateResourceException("Customer email is already in use.");
         }
-        
-        Optional<Customer> opt = customerRepository.findByCustomerPhoneNumber(phoneNumber);
-
-        if (opt.isPresent()) {
-            throw new DuplicateResourceException("Phone Number Already In Use");
+        if (customerRepository.existsByCustomerPhoneNumber(customer.getCustomerPhoneNumber())) {
+            throw new DuplicateResourceException("Customer phone number is already in use.");
         }
-		
-	    }
-		
-		List<Customer> savedCustomers = customerRepository.saveAll(customers);
-		
-		ResponseStructure<List<Customer>> responseStructure = new ResponseStructure<>();
-		
-		responseStructure.setStatusCode(HttpStatus.CREATED.value());
-		responseStructure.setMessage("Customers Saved Successfully");
-		responseStructure.setData(savedCustomers);
-		
-		return new ResponseEntity<>(responseStructure,HttpStatus.CREATED);
-		
-	}
-	
-	    //2)
-        public ResponseEntity<ResponseStructure<List<Customer>>> findAllCustomer(){
-        	
-            List<Customer> customers = customerRepository.findAll();
 
-            if (customers.isEmpty()) {
-                throw new ResourceNotFoundException("No Customers Found");
+        customer.setCustomerId(null);
+        Customer saved = customerRepository.saveAndFlush(customer);
+
+        return ResponseEntity
+                .created(URI.create("/api/customers/" + saved.getCustomerId()))
+                .body(new ResponseStructure<>(HttpStatus.CREATED.value(),
+                        "Customer created successfully.", saved));
+    }
+
+    @Transactional(readOnly = true)
+    public ResponseEntity<ResponseStructure<List<Customer>>> findAll() {
+        return ok("Customers retrieved successfully.", customerRepository.findAll());
+    }
+
+    @Transactional(readOnly = true)
+    public ResponseEntity<ResponseStructure<Customer>> findById(Integer customerId) {
+        return ok("Customer retrieved successfully.", getCustomer(customerId));
+    }
+
+    @Transactional(readOnly = true)
+    public ResponseEntity<ResponseStructure<Customer>> findByEmail(String email) {
+        Customer customer = customerRepository.findByCustomerEmail(email)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Customer not found with email: " + email));
+        return ok("Customer retrieved successfully.", customer);
+    }
+
+    @Transactional(readOnly = true)
+    public ResponseEntity<ResponseStructure<Customer>> findByPhoneNumber(String phoneNumber) {
+        Customer customer = customerRepository.findByCustomerPhoneNumber(phoneNumber)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Customer not found with phone number: " + phoneNumber));
+        return ok("Customer retrieved successfully.", customer);
+    }
+
+    @Transactional
+    public ResponseEntity<ResponseStructure<Customer>> update(Integer customerId, Customer request) {
+        Customer customer = getCustomer(customerId);
+
+        if (request.getCustomerName() != null) {
+            customer.setCustomerName(request.getCustomerName());
+        }
+        if (request.getCustomerEmail() != null
+                && !request.getCustomerEmail().equals(customer.getCustomerEmail())) {
+            if (customerRepository.existsByCustomerEmailAndCustomerIdNot(
+                    request.getCustomerEmail(), customerId)) {
+                throw new DuplicateResourceException("Customer email is already in use.");
             }
-		ResponseStructure<List<Customer>> responseStructure = new ResponseStructure<>();
-		
-		responseStructure.setStatusCode(HttpStatus.OK.value());
-		responseStructure.setMessage("All Customers Fetched Successfully");
-		responseStructure.setData(customers);
-		
-		return new ResponseEntity<>(responseStructure,HttpStatus.OK);
-		
-	}
-        
-        
-        //3)
-        public ResponseEntity<ResponseStructure<Customer>> findById(Integer customerId){
-    		Optional<Customer> optional = customerRepository.findById(customerId);
-    		
-    		if(optional.isEmpty()) {
-    			throw new ResourceNotFoundException("Customer Not Found With Id "+customerId);
-    		}
-    		
-    		Customer customer = optional.get();
-    		
-    		ResponseStructure<Customer> responseStructure = new ResponseStructure<>();
-    		
-    		responseStructure.setStatusCode(HttpStatus.OK.value());
-    		responseStructure.setMessage("Customer Found Successfully");
-    		responseStructure.setData(customer);
-    		
-    		return new ResponseEntity<>(responseStructure,HttpStatus.OK);
-    		
-    	}
-        
-        //4)
-        public ResponseEntity<ResponseStructure<Customer>> findByEmail(String customerEmail){
-    		Optional<Customer> optional = customerRepository.findByCustomerEmail(customerEmail);
-    		
-    		if(optional.isEmpty()) {
-    			throw new ResourceNotFoundException("Invalid Customer Email "+customerEmail);
-    		}
-    		
-    		Customer customer = optional.get();
-    		
-    		ResponseStructure<Customer> responseStructure = new ResponseStructure<>();
-    		
-    		responseStructure.setStatusCode(HttpStatus.OK.value());
-    		responseStructure.setMessage("Customer found Successfully");
-    		responseStructure.setData(customer);
-    		
-    		return new ResponseEntity<>(responseStructure,HttpStatus.OK);
-    		
-    	}
-        
-        //5)
-        public ResponseEntity<ResponseStructure<Customer>> updateCustomer(Integer customerId, Map<String, Object> updates){
-             Optional<Customer> optional = customerRepository.findById(customerId);
-    		  if(optional.isEmpty()) {
-    			throw new ResourceNotFoundException("Invalid CustomerId"+customerId);
-    		}
-    		  
-    		  Customer cust = optional.get();
-    		   
-    		  for (Map.Entry<String, Object> entry : updates.entrySet()) {
-
-    	            String key = entry.getKey();
-    	            Object value = entry.getValue();
-
-    	            switch (key) {
-
-    	            case "customerName": cust.setCustomerName((String) value);
-    	                break;
-
-    	            case "customerEmail": 
-    	            	
-    	            	 Optional<Customer> email = customerRepository.findByCustomerEmail((String) value);
-
-    	            	    if (email.isPresent() && !email.get().getCustomerId().equals(customerId)) {
-    	            	        throw new DuplicateResourceException("Email Already In Use");
-    	            	    }
-    	            	    
-    	            	cust.setCustomerEmail((String) value);
-    	                break;
-
-    	            case "customerPhoneNumber":
-    	            	
-    	            	  String phone = (String) value;
-
-    	                  if (phone.length() != 10) {
-    	                      throw new InvalidInputException("Phone Number Must Be 10 Digits");
-    	                  }
-
-    	                  Optional<Customer> contact = customerRepository.findByCustomerPhoneNumber(phone);
-
-    	                  if (contact.isPresent() && !contact.get().getCustomerId().equals(customerId)) {
-    	                      throw new DuplicateResourceException("Phone Number Already In Use");
-    	                  }
-    	            	
-    	            	cust.setCustomerPhoneNumber((String) value);
-    	                break;
-
-    	            case "customerAddress":cust.setCustomerAddress((String) value);
-    	                break;
-
-    	            default: throw new InvalidInputException("Invalid Field : " + key);
-    	            }
-    		  }
-    	          Customer saveCustomer = customerRepository.save(cust);
-    	           
-    	           ResponseStructure<Customer> responseStructure = new ResponseStructure<>();
-    	           
-    	           responseStructure.setStatusCode(HttpStatus.OK.value());
-    	           responseStructure.setMessage("Update Customer Successfully");
-    	           responseStructure.setData(saveCustomer);
-    	           
-    	           return new ResponseEntity<>(responseStructure,HttpStatus.OK);
+            customer.setCustomerEmail(request.getCustomerEmail());
         }
-        
-        //6)
-         public ResponseEntity<ResponseStructure<String>> deletById(Integer customerId){
-        	 
+        if (request.getCustomerPhoneNumber() != null
+                && !request.getCustomerPhoneNumber().equals(customer.getCustomerPhoneNumber())) {
+            if (customerRepository.existsByCustomerPhoneNumberAndCustomerIdNot(
+                    request.getCustomerPhoneNumber(), customerId)) {
+                throw new DuplicateResourceException("Customer phone number is already in use.");
+            }
+            customer.setCustomerPhoneNumber(request.getCustomerPhoneNumber());
+        } 
+        if (request.getCustomerAddress() != null) {
+            customer.setCustomerAddress(request.getCustomerAddress());
+        }
 
-        		Optional<Customer> optional = customerRepository.findById(customerId);
+        validate(customer);
+        Customer updated = customerRepository.saveAndFlush(customer);
+        return ok("Customer updated successfully.", updated);
+    }
 
-        		if(optional.isEmpty()) {
-        			throw new ResourceNotFoundException("Invalid Customer Id : " + customerId);
-        		}
-        			
-        	 customerRepository.deleteById(customerId);
-        	 ResponseStructure<String> response = new ResponseStructure<>();
+    @Transactional
+    public ResponseEntity<ResponseStructure<String>> delete(Integer customerId) {
+        Customer customer = getCustomer(customerId);
+        if (shipmentRepository.existsByCustomerCustomerId(customerId)) {
+            throw new ResourceInUseException(
+                    "Customer cannot be deleted because shipments are assigned to it.");
+        }
+        customerRepository.delete(customer);
+        return ok("Customer deleted successfully.", "Customer deleted successfully");
+    }
 
-             response.setStatusCode(HttpStatus.OK.value());
-             response.setMessage("Customer Record Deleted Successfully");
-             response.setData("Success");
+    private Customer getCustomer(Integer customerId) {
+        return customerRepository.findById(customerId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Customer not found with id: " + customerId));
+    }
 
-             return ResponseEntity.ok(response);
-        	 
-         }
-        
-         
-         //7)
-         
-         public ResponseEntity<ResponseStructure<Customer>> findByCustomerPhoneNumber(String customerPhonenumber){
-     		Optional<Customer> optional = customerRepository.findByCustomerPhoneNumber(customerPhonenumber);
-     		
-     		if(optional.isEmpty()) {
-     			throw new ResourceNotFoundException("Invalid Customer PhoneNumber"+customerPhonenumber);
-     		}
-     		
-     		Customer customer = optional.get();
-     		
-     		ResponseStructure<Customer> responseStructure = new ResponseStructure<>();
-     		
-     		responseStructure.setStatusCode(HttpStatus.OK.value());
-     		responseStructure.setMessage("Customer found Successfully");
-     		responseStructure.setData(customer);
-     		
-     		return new ResponseEntity<>(responseStructure,HttpStatus.OK);
-     		
-     	}
+    private void validate(Customer customer) {
+        Set<ConstraintViolation<Customer>> violations = validator.validate(customer);
+        if (!violations.isEmpty()) {
+            throw new InvalidInputException(violations.iterator().next().getMessage());
+        }
+    }
 
-         //8)
-         public ResponseEntity<ResponseStructure<Page<Customer>>> getPageByPagination(int pageNumber, int pageSize) {
-
-        	    if (pageNumber < 1) {
-        	        throw new InvalidInputException("Page number must be greater than or equal to 1");
-        	    }
-
-        	    Page<Customer> page = customerRepository.findAll(PageRequest.of(pageNumber - 1, pageSize));
-
-        	    if (page.isEmpty()) {
-        	        throw new ResourceNotFoundException("Data Not Available To Be Display");
-        	    }
-
-        	    ResponseStructure<Page<Customer>> responseStructure = new ResponseStructure<>();
-
-        	    responseStructure.setStatusCode(HttpStatus.OK.value());
-        	    responseStructure.setMessage("Data Retrieved Successfully");
-        	    responseStructure.setData(page);
-
-        	    return new ResponseEntity<>(responseStructure, HttpStatus.OK);
-        	}
+    private <T> ResponseEntity<ResponseStructure<T>> ok(String message, T data) {
+        return ResponseEntity.ok(new ResponseStructure<>(HttpStatus.OK.value(), message, data));
+    }
 }
-
-                
-        
