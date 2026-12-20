@@ -3,7 +3,6 @@ package com.logistic.courier.controller;
 import java.util.List;
 
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -47,12 +46,5 @@ public class TrackingHistoryController {
             @PathVariable String trackingNumber) {
 
         return trackingHistoryService.findByTrackingNumber(trackingNumber);
-    }
-
-    @DeleteMapping("/{trackingHistoryId}")
-    public ResponseEntity<ResponseStructure<String>> delete(
-            @PathVariable Integer trackingHistoryId) {
-
-        return trackingHistoryService.delete(trackingHistoryId);
     }
 }
