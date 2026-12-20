@@ -9,8 +9,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.logistic.courier.entity.Shipment;
+import com.logistic.courier.entity.ShipmentStatus;
 import com.logistic.courier.entity.TrackingHistory;
 import com.logistic.courier.entity.TrackingStatus;
+import com.logistic.courier.exception.InvalidStatusException;
 import com.logistic.courier.exception.ResourceNotFoundException;
 import com.logistic.courier.repository.ShipmentRepository;
 import com.logistic.courier.repository.TrackingHistoryRepository;
@@ -49,6 +51,9 @@ public class TrackingHistoryService {
     public ResponseEntity<ResponseStructure<List<TrackingHistory>>> findByTrackingNumber(
             String trackingNumber) {
 
+        shipmentRepository.findByTrackingNumber(trackingNumber)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Shipment not found with tracking number: " + trackingNumber));
         return ok("Tracking history retrieved successfully.",
                 trackingHistoryRepository.findByShipmentTrackingNumber(trackingNumber));
     }
@@ -57,6 +62,10 @@ public class TrackingHistoryService {
     public ResponseEntity<ResponseStructure<List<TrackingHistory>>> findByShipmentId(
             Integer shipmentId) {
 
+        if (!shipmentRepository.existsById(shipmentId)) {
+            throw new ResourceNotFoundException(
+                    "Shipment not found with id: " + shipmentId);
+        }
         return ok("Tracking history retrieved successfully.",
                 trackingHistoryRepository.findByShipmentShipmentId(shipmentId));
     }
@@ -69,6 +78,13 @@ public class TrackingHistoryService {
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Shipment not found with id: " + shipmentId));
 
+        if (shipment.getStatus() == ShipmentStatus.DELIVERED
+                || shipment.getStatus() == ShipmentStatus.CANCELLED) {
+            throw new InvalidStatusException(
+                    "Tracking history cannot be added because shipment is already "
+                            + shipment.getStatus() + ".");
+        }
+
         // The database generates the id and the client must not attach another shipment.
         history.setTrackingHistoryId(null);
         shipment.addTrackingHistory(history);
@@ -78,12 +94,6 @@ public class TrackingHistoryService {
                 .created(URI.create("/api/tracking-history/" + saved.getTrackingHistoryId()))
                 .body(new ResponseStructure<>(HttpStatus.CREATED.value(),
                         "Tracking history recorded successfully.", saved));
-    }
-
-    @Transactional
-    public ResponseEntity<ResponseStructure<String>> delete(Integer trackingHistoryId) {
-        trackingHistoryRepository.delete(getHistory(trackingHistoryId));
-        return ok("Tracking history deleted successfully.", "Tracking history deleted successfully");
     }
 
     private TrackingHistory getHistory(Integer trackingHistoryId) {

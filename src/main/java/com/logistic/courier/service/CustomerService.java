@@ -2,6 +2,7 @@ package com.logistic.courier.service;
 
 import java.net.URI;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 import org.springframework.http.HttpStatus;
@@ -32,6 +33,7 @@ public class CustomerService {
 
     @Transactional
     public ResponseEntity<ResponseStructure<Customer>> create(Customer customer) {
+        customer.setCustomerEmail(normalizeEmail(customer.getCustomerEmail()));
         if (customerRepository.existsByCustomerEmail(customer.getCustomerEmail())) {
             throw new DuplicateResourceException("Customer email is already in use.");
         }
@@ -81,13 +83,14 @@ public class CustomerService {
         if (request.getCustomerName() != null) {
             customer.setCustomerName(request.getCustomerName());
         }
-        if (request.getCustomerEmail() != null
-                && !request.getCustomerEmail().equals(customer.getCustomerEmail())) {
+        String normalizedEmail = normalizeEmail(request.getCustomerEmail());
+        if (normalizedEmail != null
+                && !normalizedEmail.equals(customer.getCustomerEmail())) {
             if (customerRepository.existsByCustomerEmailAndCustomerIdNot(
-                    request.getCustomerEmail(), customerId)) {
+                    normalizedEmail, customerId)) {
                 throw new DuplicateResourceException("Customer email is already in use.");
             }
-            customer.setCustomerEmail(request.getCustomerEmail());
+            customer.setCustomerEmail(normalizedEmail);
         }
         if (request.getCustomerPhoneNumber() != null
                 && !request.getCustomerPhoneNumber().equals(customer.getCustomerPhoneNumber())) {
@@ -128,6 +131,10 @@ public class CustomerService {
         if (!violations.isEmpty()) {
             throw new InvalidInputException(violations.iterator().next().getMessage());
         }
+    }
+
+    private String normalizeEmail(String email) {
+        return email == null ? null : email.trim().toLowerCase(Locale.ROOT);
     }
 
     private <T> ResponseEntity<ResponseStructure<T>> ok(String message, T data) {

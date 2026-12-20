@@ -49,6 +49,11 @@ public class PaymentService {
             throw new InvalidStatusException(
                     "Payment is already in " + status + " status.");
         }
+        if (!payment.getPaymentStatus().canTransitionTo(status)) {
+            throw new InvalidStatusException(
+                    "Cannot change payment status from " + payment.getPaymentStatus()
+                            + " to " + status + ".");
+        }
 
         payment.setPaymentStatus(status);
         Payment updated = paymentRepository.saveAndFlush(payment);

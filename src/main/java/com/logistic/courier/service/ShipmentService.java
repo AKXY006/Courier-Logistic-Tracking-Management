@@ -23,7 +23,9 @@ import com.logistic.courier.exception.AgentUnavailableException;
 import com.logistic.courier.exception.DuplicateResourceException;
 import com.logistic.courier.exception.InvalidInputException;
 import com.logistic.courier.exception.InvalidStatusException;
+import com.logistic.courier.exception.ResourceInUseException;
 import com.logistic.courier.exception.ResourceNotFoundException;
+import com.logistic.courier.exception.WarehouseCapacityExceededException;
 import com.logistic.courier.repository.CustomerRepository;
 import com.logistic.courier.repository.DeliveryAgentRepository;
 import com.logistic.courier.repository.ShipmentRepository;
@@ -35,6 +37,12 @@ import lombok.RequiredArgsConstructor;
 @Service
 @RequiredArgsConstructor
 public class ShipmentService {
+
+    private static final List<ShipmentStatus> ACTIVE_STATUSES = List.of(
+            ShipmentStatus.PENDING,
+            ShipmentStatus.PICKED_UP,
+            ShipmentStatus.IN_TRANSIT,
+            ShipmentStatus.OUT_FOR_DELIVERY);
 
     private final ShipmentRepository shipmentRepository;
     private final CustomerRepository customerRepository;
@@ -52,6 +60,9 @@ public class ShipmentService {
         if (shipmentRepository.existsByTrackingNumber(request.getTrackingNumber())) {
             throw new DuplicateResourceException("Tracking number already exists.");
         }
+        if (request.getDeliveryDate() == null) {
+            throw new InvalidInputException("Delivery date is required.");
+        }
         if (request.getDeliveryDate().isBefore(LocalDate.now())) {
             throw new InvalidInputException("Delivery date must be today or later.");
         }
@@ -65,6 +76,12 @@ public class ShipmentService {
                 || request.getDeliveryAgent().getDeliveryId() == null) {
             throw new InvalidInputException("Delivery agent id is required.");
         }
+        if (request.getPayment() == null) {
+            throw new InvalidInputException("Payment details are required.");
+        }
+        if (request.getParcel() == null) {
+            throw new InvalidInputException("Parcel details are required.");
+        }
 
         Customer customer = getCustomer(request.getCustomer().getCustomerId());
         Warehouse warehouse = getWarehouse(request.getWarehouse().getWarehouseId());
@@ -73,6 +90,7 @@ public class ShipmentService {
         if (!Boolean.TRUE.equals(agent.getAvailable())) {
             throw new AgentUnavailableException("Delivery agent is not available.");
         }
+        ensureWarehouseHasCapacity(warehouse);
 
         Payment payment = request.getPayment();
         payment.setPaymentId(null);
@@ -90,6 +108,9 @@ public class ShipmentService {
         request.setCustomer(customer);
         request.setWarehouse(warehouse);
         request.setDeliveryAgent(agent);
+
+        // An agent can only work on one active shipment at a time.
+        agent.setAvailable(false);
 
         payment.setShipment(request);
         parcel.setShipment(request);
@@ -128,12 +149,14 @@ public class ShipmentService {
 
     @Transactional(readOnly = true)
     public ResponseEntity<ResponseStructure<List<Shipment>>> findByCustomer(Integer customerId) {
+        getCustomer(customerId);
         return ok("Shipments retrieved successfully.",
                 shipmentRepository.findByCustomerCustomerId(customerId));
     }
 
     @Transactional(readOnly = true)
     public ResponseEntity<ResponseStructure<List<Shipment>>> findByWarehouse(Integer warehouseId) {
+        getWarehouse(warehouseId);
         return ok("Shipments retrieved successfully.",
                 shipmentRepository.findByWarehouseWarehouseId(warehouseId));
     }
@@ -142,6 +165,7 @@ public class ShipmentService {
     public ResponseEntity<ResponseStructure<List<Shipment>>> findByDeliveryAgent(
             Integer deliveryAgentId) {
 
+        getAgent(deliveryAgentId);
         return ok("Shipments retrieved successfully.",
                 shipmentRepository.findByDeliveryAgentDeliveryId(deliveryAgentId));
     }
@@ -188,7 +212,17 @@ public class ShipmentService {
                     "Cannot change shipment status from " + current + " to " + target + ".");
         }
 
+        if (target == ShipmentStatus.DELIVERED) {
+            ensurePaymentSettled(shipment);
+        }
+        if (target == ShipmentStatus.CANCELLED) {
+            refundPaymentIfNeeded(shipment);
+        }
+
         shipment.setStatus(target);
+        addStatusTrackingEvent(shipment, target);
+        releaseAgentIfTerminal(shipment, target);
+
         Shipment updated = shipmentRepository.saveAndFlush(shipment);
         return ok("Shipment status updated successfully.", updated);
     }
@@ -212,6 +246,10 @@ public class ShipmentService {
             throw new AgentUnavailableException("Delivery agent is not available.");
         }
 
+        DeliveryAgent previousAgent = shipment.getDeliveryAgent();
+        previousAgent.setAvailable(true);
+        agent.setAvailable(false);
+
         shipment.setDeliveryAgent(agent);
         Shipment updated = shipmentRepository.saveAndFlush(shipment);
         return ok("Delivery agent assigned successfully.", updated);
@@ -232,6 +270,7 @@ public class ShipmentService {
         if (shipment.getWarehouse().getWarehouseId().equals(warehouse.getWarehouseId())) {
             throw new InvalidStatusException("Warehouse is already assigned to this shipment.");
         }
+        ensureWarehouseHasCapacity(warehouse);
 
         shipment.setWarehouse(warehouse);
         Shipment updated = shipmentRepository.saveAndFlush(shipment);
@@ -241,6 +280,11 @@ public class ShipmentService {
     @Transactional
     public ResponseEntity<ResponseStructure<String>> delete(Integer shipmentId) {
         Shipment shipment = getShipment(shipmentId);
+        if (shipment.getStatus() == ShipmentStatus.DELIVERED) {
+            throw new ResourceInUseException(
+                    "Delivered shipment cannot be deleted because it is kept for audit records.");
+        }
+        releaseAgent(shipment);
         // Force the lazy collection to load so cascade removal also deletes
         // tracking events that were created in a previous transaction.
         shipment.getTrackingHistory().size();
@@ -253,6 +297,71 @@ public class ShipmentService {
                 || shipment.getStatus() == ShipmentStatus.CANCELLED) {
             throw new InvalidStatusException(
                     "Shipment cannot be modified because it is already " + shipment.getStatus() + ".");
+        }
+    }
+
+    private void ensureWarehouseHasCapacity(Warehouse warehouse) {
+        long activeShipments = shipmentRepository.countByWarehouseWarehouseIdAndStatusIn(
+                warehouse.getWarehouseId(), ACTIVE_STATUSES);
+        if (activeShipments >= warehouse.getCapacity()) {
+            throw new WarehouseCapacityExceededException(
+                    "Warehouse capacity is full for warehouse id: " + warehouse.getWarehouseId());
+        }
+    }
+
+    private void ensurePaymentSettled(Shipment shipment) {
+        Payment payment = shipment.getPayment();
+        if (payment == null || payment.getPaymentStatus() != PaymentStatus.SUCCESS) {
+            throw new InvalidStatusException(
+                    "Shipment cannot be marked DELIVERED until payment status is SUCCESS.");
+        }
+    }
+
+    private void refundPaymentIfNeeded(Shipment shipment) {
+        Payment payment = shipment.getPayment();
+        if (payment != null && payment.getPaymentStatus() == PaymentStatus.SUCCESS) {
+            payment.setPaymentStatus(PaymentStatus.REFUNDED);
+        }
+    }
+
+    private void addStatusTrackingEvent(Shipment shipment, ShipmentStatus target) {
+        TrackingHistory event = new TrackingHistory();
+        event.setLocation(resolveTrackingLocation(shipment, target));
+        event.setRemarks("Shipment status updated to " + target + ".");
+        event.setTrackingStatus(toTrackingStatus(target));
+        shipment.addTrackingHistory(event);
+    }
+
+    private TrackingStatus toTrackingStatus(ShipmentStatus status) {
+        return switch (status) {
+            case PICKED_UP -> TrackingStatus.PICKED_UP;
+            case IN_TRANSIT -> TrackingStatus.IN_TRANSIT;
+            case OUT_FOR_DELIVERY -> TrackingStatus.OUT_FOR_DELIVERY;
+            case DELIVERED -> TrackingStatus.DELIVERED;
+            case CANCELLED -> TrackingStatus.CANCELLED;
+            default -> throw new InvalidStatusException(
+                    "No tracking event mapping for shipment status: " + status);
+        };
+    }
+
+    private String resolveTrackingLocation(Shipment shipment, ShipmentStatus target) {
+        if (target == ShipmentStatus.OUT_FOR_DELIVERY
+                || target == ShipmentStatus.DELIVERED) {
+            return shipment.getDestination();
+        }
+        return shipment.getWarehouse().getWarehouseLocation();
+    }
+
+    private void releaseAgentIfTerminal(Shipment shipment, ShipmentStatus target) {
+        if (target == ShipmentStatus.DELIVERED || target == ShipmentStatus.CANCELLED) {
+            releaseAgent(shipment);
+        }
+    }
+
+    private void releaseAgent(Shipment shipment) {
+        DeliveryAgent agent = shipment.getDeliveryAgent();
+        if (agent != null) {
+            agent.setAvailable(true);
         }
     }
 
