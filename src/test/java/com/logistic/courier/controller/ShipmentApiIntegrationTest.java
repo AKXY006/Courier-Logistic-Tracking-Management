@@ -2,6 +2,7 @@ package com.logistic.courier.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -9,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -21,6 +23,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.logistic.courier.entity.Customer;
 import com.logistic.courier.entity.DeliveryAgent;
+import com.logistic.courier.entity.Shipment;
+import com.logistic.courier.entity.TrackingHistory;
+import com.logistic.courier.entity.TrackingStatus;
 import com.logistic.courier.entity.Warehouse;
 import com.logistic.courier.repository.CustomerRepository;
 import com.logistic.courier.repository.DeliveryAgentRepository;
@@ -176,6 +181,192 @@ class ShipmentApiIntegrationTest {
                 .andExpect(jsonPath("$.message").value("Delivery agent is not available."));
     }
 
+    @Test
+    void marksAgentUnavailableAndRecordsTrackingEventsOnStatusChanges() throws Exception {
+        Customer customer = persistCustomer();
+        Warehouse warehouse = persistWarehouse();
+        DeliveryAgent agent = persistAgent();
+
+        mockMvc.perform(post("/api/shipments")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(shipmentPayload("TRK-200001", customer, warehouse, agent)))
+                .andExpect(status().isCreated());
+
+        assertThat(deliveryAgentRepository.findById(agent.getDeliveryId()).orElseThrow().getAvailable())
+                .isFalse();
+
+        Integer shipmentId = shipmentRepository.findByTrackingNumber("TRK-200001")
+                .orElseThrow().getShipmentId();
+
+        mockMvc.perform(patch("/api/shipments/{id}/status", shipmentId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"PICKED_UP\"}"))
+                .andExpect(status().isOk());
+
+        List<TrackingHistory> events = trackingHistoryRepository
+                .findByShipmentShipmentId(shipmentId);
+        assertThat(events)
+                .extracting(TrackingHistory::getTrackingStatus)
+                .containsExactlyInAnyOrder(
+                        TrackingStatus.SHIPMENT_CREATED,
+                        TrackingStatus.PICKED_UP);
+
+        mockMvc.perform(patch("/api/shipments/{id}/status", shipmentId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"CANCELLED\"}"))
+                .andExpect(status().isOk());
+
+        assertThat(deliveryAgentRepository.findById(agent.getDeliveryId()).orElseThrow().getAvailable())
+                .isTrue();
+        assertThat(trackingHistoryRepository.findByShipmentShipmentId(shipmentId))
+                .extracting(TrackingHistory::getTrackingStatus)
+                .contains(TrackingStatus.CANCELLED);
+    }
+
+    @Test
+    void requiresSuccessfulPaymentBeforeDeliveringAndBlocksDeliveredDelete() throws Exception {
+        Customer customer = persistCustomer();
+        Warehouse warehouse = persistWarehouse();
+        DeliveryAgent agent = persistAgent();
+
+        mockMvc.perform(post("/api/shipments")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(shipmentPayload("TRK-200002", customer, warehouse, agent)))
+                .andExpect(status().isCreated());
+
+        Shipment shipment = shipmentRepository.findByTrackingNumber("TRK-200002").orElseThrow();
+        Integer shipmentId = shipment.getShipmentId();
+        Integer paymentId = shipment.getPayment().getPaymentId();
+
+        for (String statusValue : List.of("PICKED_UP", "IN_TRANSIT", "OUT_FOR_DELIVERY")) {
+            mockMvc.perform(patch("/api/shipments/{id}/status", shipmentId)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"status\":\"" + statusValue + "\"}"))
+                    .andExpect(status().isOk());
+        }
+
+        mockMvc.perform(patch("/api/shipments/{id}/status", shipmentId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"DELIVERED\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(
+                        "Shipment cannot be marked DELIVERED until payment status is SUCCESS."));
+
+        mockMvc.perform(patch("/api/payments/{id}/status", paymentId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentStatus\":\"SUCCESS\"}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(patch("/api/payments/{id}/status", paymentId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentStatus\":\"PENDING\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(
+                        "Cannot change payment status from SUCCESS to PENDING."));
+
+        mockMvc.perform(patch("/api/shipments/{id}/status", shipmentId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"DELIVERED\"}"))
+                .andExpect(status().isOk());
+
+        assertThat(deliveryAgentRepository.findById(agent.getDeliveryId()).orElseThrow().getAvailable())
+                .isTrue();
+
+        mockMvc.perform(delete("/api/shipments/{id}", shipmentId))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(
+                        "Delivered shipment cannot be deleted because it is kept for audit records."));
+    }
+
+    @Test
+    void rejectsShipmentWhenWarehouseIsFull() throws Exception {
+        Customer customer = persistCustomer();
+        Warehouse warehouse = persistWarehouse();
+        warehouse.setCapacity(1);
+        warehouseRepository.saveAndFlush(warehouse);
+
+        DeliveryAgent firstAgent = persistAgent();
+        DeliveryAgent secondAgent = persistAgent("9123456781", "KA01AB1235");
+
+        mockMvc.perform(post("/api/shipments")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(shipmentPayload("TRK-200003", customer, warehouse, firstAgent)))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(post("/api/shipments")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(shipmentPayload("TRK-200004", customer, warehouse, secondAgent)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(
+                        "Warehouse capacity is full for warehouse id: " + warehouse.getWarehouseId()));
+    }
+
+    @Test
+    void rejectsTrackingHistoryOnTerminalShipmentAndDisallowsHistoryDelete() throws Exception {
+        Customer customer = persistCustomer();
+        Warehouse warehouse = persistWarehouse();
+        DeliveryAgent agent = persistAgent();
+
+        mockMvc.perform(post("/api/shipments")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(shipmentPayload("TRK-200005", customer, warehouse, agent)))
+                .andExpect(status().isCreated());
+
+        Integer shipmentId = shipmentRepository.findByTrackingNumber("TRK-200005")
+                .orElseThrow().getShipmentId();
+
+        mockMvc.perform(patch("/api/shipments/{id}/status", shipmentId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"CANCELLED\"}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/shipments/{id}/tracking-history", shipmentId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "location": "Bengaluru hub",
+                                  "remarks": "Late event",
+                                  "trackingStatus": "IN_TRANSIT"
+                                }
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(
+                        "Tracking history cannot be added because shipment is already CANCELLED."));
+
+        Integer historyId = trackingHistoryRepository.findByShipmentShipmentId(shipmentId)
+                .getFirst().getTrackingHistoryId();
+
+        mockMvc.perform(delete("/api/tracking-history/{id}", historyId))
+                .andExpect(status().isMethodNotAllowed());
+
+        mockMvc.perform(get("/api/shipments/{id}/tracking-history", shipmentId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(2));
+    }
+
+    private String shipmentPayload(
+            String trackingNumber, Customer customer, Warehouse warehouse, DeliveryAgent agent) {
+
+        return """
+                {
+                  "trackingNumber": "%s",
+                  "source": "Bengaluru",
+                  "destination": "Mumbai",
+                  "deliveryDate": "%s",
+                  "customer": { "customerId": %d },
+                  "warehouse": { "warehouseId": %d },
+                  "deliveryAgent": { "deliveryId": %d },
+                  "payment": { "paymentType": "UPI" },
+                  "parcel": { "parcelType": "ELECTRONICS", "fragile": false, "weight": 3 }
+                }
+                """.formatted(
+                        trackingNumber,
+                        LocalDate.now().plusDays(3),
+                        customer.getCustomerId(),
+                        warehouse.getWarehouseId(),
+                        agent.getDeliveryId());
+    }
+
     private Customer persistCustomer() {
         Customer customer = new Customer();
         customer.setCustomerName("Asha Rao");
@@ -195,10 +386,14 @@ class ShipmentApiIntegrationTest {
     }
 
     private DeliveryAgent persistAgent() {
+        return persistAgent("9123456780", "KA01AB1234");
+    }
+
+    private DeliveryAgent persistAgent(String phoneNumber, String vehicleNumber) {
         DeliveryAgent agent = new DeliveryAgent();
         agent.setName("Ravi Kumar");
-        agent.setPhoneNumber("9123456780");
-        agent.setVehicleNumber("KA01AB1234");
+        agent.setPhoneNumber(phoneNumber);
+        agent.setVehicleNumber(vehicleNumber);
         agent.setAvailable(true);
         agent.setRating(new BigDecimal("4.50"));
         return deliveryAgentRepository.saveAndFlush(agent);
