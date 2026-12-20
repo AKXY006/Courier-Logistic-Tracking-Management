@@ -1,6 +1,7 @@
 package com.logistic.courier.repository;
 
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -43,6 +44,9 @@ public interface ShipmentRepository extends JpaRepository<Shipment, Integer> {
 
     @EntityGraph(attributePaths = {"customer", "warehouse", "deliveryAgent", "payment", "parcel"})
     List<Shipment> findByDeliveryDate(LocalDate deliveryDate);
+
+    long countByWarehouseWarehouseIdAndStatusIn(
+            Integer warehouseId, Collection<ShipmentStatus> statuses);
 
     boolean existsByTrackingNumber(String trackingNumber);
 
