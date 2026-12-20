@@ -23,6 +23,7 @@ The project follows a clean **layered architecture** (`Controller → Service �
 - [Project Structure](#-project-structure)
 - [Getting Started](#-getting-started)
 - [Configuration](#-configuration)
+- [Deployment](#-deployment)
 - [API Reference](#-api-reference)
 - [Sample Requests](#-sample-requests)
 - [Shipping Price Calculation](#-shipping-price-calculation)
@@ -53,8 +54,6 @@ The project follows a clean **layered architecture** (`Controller → Service �
 - 📖 **OpenAPI / Swagger UI** — interactive API documentation generated with springdoc.
 - 🩺 **Actuator Health Endpoints** — health, info, and metrics endpoints for monitoring.
 - 🧪 **Automated Tests** — 31 JUnit 5 tests covering pricing rules, status transitions, error handling, and API integration flows on an in-memory H2 database.
-
-> **Note:** This project does not use Spring Security or authentication — all endpoints are open for learning and testing purposes.
 
 ---
 
@@ -214,6 +213,10 @@ erDiagram
 Courier-Logistic-Tracking-System/
 ├── .mvn/
 │   └── wrapper/
+├── .dockerignore
+├── .env.example
+├── Dockerfile
+├── docker-compose.yml
 ├── mvnw
 ├── mvnw.cmd
 ├── pom.xml
@@ -222,6 +225,8 @@ Courier-Logistic-Tracking-System/
     ├── main/
     │   ├── java/com/logistic/courier/
     │   │   ├── CourierLogisticTrackingSystemApplication.java
+    │   │   ├── config/
+    │   │   │   └── WebConfig.java
     │   │   ├── controller/
     │   │   │   ├── CustomerController.java
     │   │   │   ├── DeliveryAgentController.java
@@ -309,7 +314,7 @@ CREATE DATABASE courier_logistics CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_
 
 ### 3. Configure the database (optional)
 
-Defaults live in `src/main/resources/application.yml` (`root` / `root` on `localhost:3306`). Override them with environment variables instead of editing the file:
+Local development defaults live in `src/main/resources/application-dev.yml` (`root` / `root` on `localhost:3306`). Production requires `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD` environment variables to be set. Override them instead of editing the files:
 
 **Windows PowerShell**
 
@@ -370,8 +375,8 @@ The default active profile is **`dev`** (`spring.profiles.default: dev`).
 
 | Profile | Purpose | Behavior |
 |---|---|---|
-| `dev` (default) | Local development | `ddl-auto=update`, SQL logging enabled |
-| `prod` | Production | `ddl-auto=validate`, SQL logging disabled |
+| `dev` (default) | Local development | Local MySQL defaults, `ddl-auto=update`, SQL logging enabled |
+| `prod` | Production | DB env vars required, `ddl-auto=validate`, Swagger disabled, only `/actuator/health` exposed |
 | `test` | Automated tests | In-memory H2 (MySQL compatibility mode), `ddl-auto=create-drop` |
 
 Activate a profile with an environment variable or a command-line argument:
@@ -385,20 +390,59 @@ java -jar target\courier-logistic-tracking-system-0.0.1-SNAPSHOT.jar
 
 | Variable | Description | Default |
 |---|---|---|
-| `DB_URL` | JDBC connection URL | `jdbc:mysql://localhost:3306/courier_logistics?...` |
-| `DB_USERNAME` | Database username | `root` |
-| `DB_PASSWORD` | Database password | `root` |
+| `DB_URL` | JDBC connection URL | Required in prod; local MySQL URL in dev |
+| `DB_USERNAME` | Database username | Required in prod; `root` in dev |
+| `DB_PASSWORD` | Database password | Required in prod; `root` in dev |
 | `DB_POOL_MAX_SIZE` | HikariCP maximum pool size | `10` |
 | `DB_POOL_MIN_IDLE` | HikariCP minimum idle connections | `2` |
-| `SERVER_PORT` | HTTP server port | `8080` |
+| `PORT` | HTTP server port (Render/Railway style) | `8080` |
+| `SERVER_PORT` | HTTP server port (fallback when `PORT` is unset) | `8080` |
 | `JPA_DDL_AUTO` | Hibernate schema generation mode | `update` (dev), `validate` (prod) |
 | `SPRING_PROFILES_ACTIVE` | Active Spring profile | `dev` |
+| `FRONTEND_URL` | Comma-separated allowed CORS origins | `http://localhost:3000` |
+
+---
+
+## 🚢 Deployment
+
+### Docker Compose (API + MySQL)
+
+```bash
+cp .env.example .env   # optional: customize values
+docker compose up --build
+```
+
+- API: `http://localhost:8080`
+- MySQL: `localhost:3306` (persisted in the `mysql_data` volume)
+- Compose uses `SPRING_PROFILES_ACTIVE=prod`; on first startup `JPA_DDL_AUTO` defaults to `update` so tables are created automatically. Switch `JPA_DDL_AUTO=validate` after the schema exists.
+
+### Deploying the JAR to a cloud platform
+
+```bash
+./mvnw clean package
+SPRING_PROFILES_ACTIVE=prod java -jar target/courier-logistic-tracking-system-0.0.1-SNAPSHOT.jar
+```
+
+Required environment variables in production:
+
+- `SPRING_PROFILES_ACTIVE=prod`
+- `DB_URL` (use `sslMode=REQUIRED` for managed MySQL), `DB_USERNAME`, `DB_PASSWORD`
+- `PORT` if the platform provides one (Render/Railway set it automatically)
+- `FRONTEND_URL` when the frontend is hosted on a different origin
+- `JPA_DDL_AUTO=validate` once the schema has been created (use `update` once for the first boot or apply migrations)
+
+Notes:
+
+- Reverse-proxy headers are enabled (`server.forward-headers-strategy=framework`).
+- Health endpoint: `/actuator/health` (readiness: `/actuator/health/readiness`, liveness: `/actuator/health/liveness`).
+- Swagger/OpenAPI and non-health actuator endpoints are disabled in `prod`.
+- Use `.env.example` as the reference for all supported variables.
 
 ---
 
 ## 📡 API Reference
 
-**Base path:** `/api` · **No authentication required** · **Content type:** `application/json`
+**Base path:** `/api` · **Content type:** `application/json`
 
 ### Response Format
 
@@ -871,7 +915,6 @@ The project ships with **31 tests** that run against an in-memory **H2** databas
 
 ## 🗺️ Roadmap
 
-- [ ] Add **Spring Security + JWT** authentication and role-based authorization (`ADMIN`, `AGENT`, `CUSTOMER`)
 - [ ] Add **pagination and sorting** to list endpoints
 - [ ] Introduce **DTOs and mappers** to decouple API models from JPA entities
 - [ ] Add **Flyway / Liquibase** migrations for production schema management
