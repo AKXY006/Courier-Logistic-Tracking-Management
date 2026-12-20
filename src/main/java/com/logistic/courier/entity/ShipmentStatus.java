@@ -12,10 +12,7 @@ public enum ShipmentStatus {
     DELIVERED,
     CANCELLED;
 
-    /**
-     * Returns the statuses this status is allowed to move to.
-     * Keeping the lifecycle in one place makes invalid transitions explicit and testable.
-     */
+    // Returns allowed next shipment statuses
     public Set<ShipmentStatus> allowedTransitions() {
         return switch (this) {
             case PENDING -> EnumSet.of(PICKED_UP, CANCELLED);
@@ -26,31 +23,7 @@ public enum ShipmentStatus {
         };
     }
 
-//     public Set<ShipmentStatus> allowedTransitions() {
-
-//     switch (this) {
-
-//         case PENDING:
-//             return EnumSet.of(PICKED_UP, CANCELLED);
-
-//         case PICKED_UP:
-//             return EnumSet.of(IN_TRANSIT, CANCELLED);
-
-//         case IN_TRANSIT:
-//             return EnumSet.of(OUT_FOR_DELIVERY, CANCELLED);
-
-//         case OUT_FOR_DELIVERY:
-//             return EnumSet.of(DELIVERED, CANCELLED);
-
-//         case DELIVERED:
-//         case CANCELLED:
-//             return EnumSet.noneOf(ShipmentStatus.class);
-
-//         default:
-//             throw new IllegalStateException("Unexpected status: " + this);
-//     }
-// }
-
+    // Checks whether the shipment status transition is allowed
     public boolean canTransitionTo(ShipmentStatus target) {
         return allowedTransitions().contains(target);
     }
