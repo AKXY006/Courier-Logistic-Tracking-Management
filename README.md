@@ -6,7 +6,7 @@
 ![MySQL](https://img.shields.io/badge/MySQL-8.x-4479A1?logo=mysql&logoColor=white)
 ![OpenAPI](https://img.shields.io/badge/OpenAPI-Swagger%20UI-85EA2D?logo=swagger&logoColor=black)
 ![Maven](https://img.shields.io/badge/Build-Maven-C71A36?logo=apachemaven&logoColor=white)
-![Tests](https://img.shields.io/badge/Tests-19%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-31%20passing-brightgreen)
 
 A backend **REST API for a courier and logistics tracking system** built with **Java 21** and **Spring Boot 4**. It manages customers, warehouses, delivery agents, shipments, parcels, payments, and tracking history — from shipment creation and automatic price calculation to status updates, delivery-agent assignment, and full tracking timelines.
 
@@ -52,7 +52,7 @@ The project follows a clean **layered architecture** (`Controller → Service �
 - 🗄️ **Profile-Based Configuration** — separate `dev`, `prod`, and `test` profiles with environment-variable overrides.
 - 📖 **OpenAPI / Swagger UI** — interactive API documentation generated with springdoc.
 - 🩺 **Actuator Health Endpoints** — health, info, and metrics endpoints for monitoring.
-- 🧪 **Automated Tests** — 19 JUnit 5 tests covering pricing rules, status transitions, and API integration flows on an in-memory H2 database.
+- 🧪 **Automated Tests** — 31 JUnit 5 tests covering pricing rules, status transitions, error handling, and API integration flows on an in-memory H2 database.
 
 > **Note:** This project does not use Spring Security or authentication — all endpoints are open for learning and testing purposes.
 
@@ -520,7 +520,8 @@ java -jar target\courier-logistic-tracking-system-0.0.1-SNAPSHOT.jar
 | `GET` | `/api/tracking-history/{trackingHistoryId}` | Get a tracking event by ID |
 | `GET` | `/api/tracking-history/status/{status}` | Filter events by tracking status |
 | `GET` | `/api/tracking-history/tracking/{trackingNumber}` | All events for a tracking number |
-| `DELETE` | `/api/tracking-history/{trackingHistoryId}` | Delete a tracking event |
+
+> Tracking history is append-only — individual tracking events cannot be deleted.
 
 ### Enumerations
 
@@ -769,11 +770,17 @@ PENDING ──► PICKED_UP ──► IN_TRANSIT ──► OUT_FOR_DELIVERY ─�
 - Forward transitions follow the chain exactly: `PENDING → PICKED_UP → IN_TRANSIT → OUT_FOR_DELIVERY → DELIVERED`.
 - `CANCELLED` is allowed from any non-terminal status (`PENDING`, `PICKED_UP`, `IN_TRANSIT`, `OUT_FOR_DELIVERY`).
 - `DELIVERED` and `CANCELLED` are **terminal** — no further status changes are allowed.
+- Every valid status change records a matching tracking event automatically.
+- A shipment can only be marked `DELIVERED` when its payment status is `SUCCESS`.
+- Cancelling a shipment whose payment is `SUCCESS` automatically moves the payment to `REFUNDED`.
+- A delivery agent is marked unavailable when assigned to an active shipment and becomes available again when the shipment is delivered, cancelled, reassigned, or deleted.
 - Setting the same status again, or making a transition that is not allowed, returns `409 Conflict`.
 - Reassigning the delivery agent or warehouse is also blocked once a shipment is `DELIVERED` or `CANCELLED`.
 - Assigning the same delivery agent or warehouse again, or assigning an unavailable agent, returns `409 Conflict`.
+- Assigning a shipment to a warehouse that has no remaining capacity returns `409 Conflict`.
+- Tracking events cannot be added to `DELIVERED` or `CANCELLED` shipments (`409 Conflict`).
 
-**Payment statuses:** `PENDING`, `SUCCESS`, `FAILED`, `REFUNDED` — updated only through the dedicated `PATCH /api/payments/{paymentId}/status` endpoint.
+**Payment statuses:** `PENDING → SUCCESS | FAILED`, `FAILED → PENDING | SUCCESS`, `SUCCESS → REFUNDED` (`REFUNDED` is terminal). Invalid transitions return `409 Conflict`.
 
 ---
 
@@ -784,12 +791,12 @@ PENDING ──► PICKED_UP ──► IN_TRANSIT ──► OUT_FOR_DELIVERY ─�
 | **Customer** | Name required (max 100 chars); email must be valid (max 255) and unique; phone must be exactly 10 digits and unique; address required (max 255). |
 | **Warehouse** | Name required (max 100); location required (max 255); capacity must be positive; phone must be exactly 10 digits and unique. |
 | **Warehouse search** | Provide either `location` or `capacity` — not both. |
-| **Delivery agent** | Name required (max 100); phone exactly 10 digits and unique; vehicle number 4–20 letters/digits/hyphens and unique; `available` required; rating between `0.0` and `5.0`. |
-| **Shipment** | Tracking number required, 6–30 letters/digits/hyphens, unique; source and destination required (max 255); delivery date required and must be **today or later**; customer, warehouse, and delivery agent must exist; agent must be available. |
+| **Delivery agent** | Name required (max 100); phone exactly 10 digits and unique; vehicle number 4–20 letters/digits/hyphens and unique; `available` required; rating between `0.0` and `5.0`. Availability is managed automatically when shipments are assigned/completed. |
+| **Shipment** | Tracking number required, 6–30 letters/digits/hyphens, unique; source and destination required (max 255); delivery date required and must be **today or later**; customer, warehouse, and delivery agent must exist; agent must be available; warehouse must have free capacity. `DELIVERED` requires payment `SUCCESS`. |
+| **Payment** | Payment type required; amount and payment date are server-controlled; status starts as `PENDING`; only valid status transitions are allowed. |
 | **Parcel** | Parcel type required; `fragile` required; weight required and greater than zero. |
-| **Payment** | Payment type required; amount and payment date are server-controlled; status starts as `PENDING`. |
-| **Tracking history** | Location required (max 255); remarks required (max 1000); tracking status required. |
-| **Deletion rules** | A customer, warehouse, or delivery agent with shipments cannot be deleted (`409`). A parcel or payment linked to a shipment cannot be deleted (`409`). Deleting a shipment cascades to its parcel, payment, and tracking history. |
+| **Tracking history** | Location required (max 255); remarks required (max 1000); tracking status required; cannot be added to terminal shipments. |
+| **Deletion rules** | A customer, warehouse, or delivery agent with shipments cannot be deleted (`409`). A parcel or payment linked to a shipment cannot be deleted (`409`). A `DELIVERED` shipment cannot be deleted (`409`, kept for audit). Deleting any other shipment cascades to its parcel, payment, and tracking history. Tracking history entries are append-only. |
 | **PATCH updates** | Only non-null fields are copied, uniqueness is re-checked, and entity validation runs after merging (`400` on violation). |
 
 ---
@@ -805,10 +812,16 @@ All errors are returned in the `ResponseStructure` envelope with `data: null` by
 | `InvalidStatusException` | `409 Conflict` | `Cannot change shipment status from PICKED_UP to DELIVERED.` |
 | `ResourceInUseException` | `409 Conflict` | `Customer cannot be deleted because shipments are assigned to it.` |
 | `AgentUnavailableException` | `409 Conflict` | `Delivery agent is not available.` |
+| `WarehouseCapacityExceededException` | `409 Conflict` | `Warehouse capacity is full for warehouse id: 1` |
+| `ObjectOptimisticLockingFailureException` | `409 Conflict` | `The resource was modified by another request. Please retry.` |
 | `InvalidInputException` | `400 Bad Request` | `Delivery date must be today or later.` |
 | `MethodArgumentNotValidException` | `400 Bad Request` | `Customer email must be valid` |
 | `HttpMessageNotReadableException` | `400 Bad Request` | `Request body is missing or not valid JSON.` |
 | `MethodArgumentTypeMismatchException` | `400 Bad Request` | `Invalid value for rating.` |
+| `MissingServletRequestParameterException` | `400 Bad Request` | `Missing required request parameter: source.` |
+| `NoResourceFoundException` | `404 Not Found` | `Resource not found.` |
+| `HttpRequestMethodNotSupportedException` | `405 Method Not Allowed` | `HTTP method DELETE is not supported for this endpoint.` |
+| `HttpMediaTypeNotSupportedException` | `415 Unsupported Media Type` | `Content type is not supported.` |
 | `DataIntegrityViolationException` | `409 Conflict` | `Request conflicts with existing data.` |
 | `Exception` (fallback) | `500 Internal Server Error` | `Something went wrong. Please try again.` |
 
@@ -840,17 +853,19 @@ All errors are returned in the `ResponseStructure` envelope with `data: null` by
 .\mvnw.cmd test
 ```
 
-The project ships with **19 tests** that run against an in-memory **H2** database in MySQL compatibility mode (profile `test`), so MySQL is not required to run them:
+The project ships with **31 tests** that run against an in-memory **H2** database in MySQL compatibility mode (profile `test`), so MySQL is not required to run them:
 
 | Test class | Tests | What it covers |
 |---|---|---|
 | `PricingServiceTest` | 6 | Weight slabs, fragile surcharge, per-kg pricing above 20 kg, invalid weight |
 | `ShipmentStatusTest` | 3 | Valid transitions, cancellation before delivery, rejection of invalid/terminal transitions |
+| `PaymentStatusTest` | 3 | Valid payment transitions, retry/refund rules, rejection of invalid/terminal transitions |
 | `CustomerApiIntegrationTest` | 7 | Create customer (`201` + `Location`), validation errors (`400`), duplicate email (`409`), not found (`404`), blank email on PATCH, listing, actuator health |
-| `ShipmentApiIntegrationTest` | 2 | Full shipment creation with server-side pricing & timestamps, status transition + invalid transition (`409`), tracking event creation, delete protection (`409`), cascade delete, unavailable agent (`409`) |
+| `ApiErrorHandlingIntegrationTest` | 5 | Unknown endpoint (`404`), unsupported method (`405`), missing parameter (`400`), wrong content type (`415`), not-found relation queries (`404`) |
+| `ShipmentApiIntegrationTest` | 6 | Full shipment creation with server-side pricing & timestamps, status transitions + invalid transition (`409`), automatic tracking events, agent availability, payment-before-delivery rule, warehouse capacity (`409`), terminal tracking rules, delete protection (`409`), cascade delete, unavailable agent (`409`) |
 | `CourierLogisticTrackingSystemApplicationTests` | 1 | Spring context loads |
 
-> Last run: **19 tests, 0 failures, 0 errors** — `BUILD SUCCESS`.
+> Last run: **31 tests, 0 failures, 0 errors** — `BUILD SUCCESS`.
 
 ---
 
