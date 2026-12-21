@@ -24,6 +24,7 @@ The project follows a clean **layered architecture** (`Controller → Service �
 - [Getting Started](#-getting-started)
 - [Configuration](#-configuration)
 - [Deployment](#-deployment)
+- [Live Demo — Verify the Deployed API](#-live-demo--verify-the-deployed-api)
 - [API Reference](#-api-reference)
 - [Sample Requests](#-sample-requests)
 - [Shipping Price Calculation](#-shipping-price-calculation)
@@ -423,6 +424,73 @@ docker compose up --build
 - **Health check:** https://courier-logistic-api.onrender.com/actuator/health
 
 Hosted on Render (Docker, Singapore, free instance) with a TiDB Cloud Starter MySQL-compatible database. Free Render instances sleep after 15 minutes of inactivity, so the first request may take ~50 seconds.
+
+### Live Demo — Verify the Deployed API
+
+Follow these steps in order to confirm the deployed project is running. No login or API key is required.
+
+#### Step 1: Open the project link
+
+Open **https://courier-logistic-api.onrender.com** in any browser.
+
+- The root URL automatically redirects to the **Swagger UI** page, so you see the full list of API endpoints instead of a 404 page.
+- If the free Render instance was asleep, the first request can take 50–90 seconds or briefly show `502`. Wait a moment and refresh the page.
+
+#### Step 2: Check the health endpoint
+
+Open **https://courier-logistic-api.onrender.com/actuator/health**
+
+```json
+{"status":"UP"}
+```
+
+`UP` means the Spring Boot application is live and connected to its database.
+
+#### Step 3: Test APIs from Swagger UI
+
+On **https://courier-logistic-api.onrender.com/swagger-ui.html**:
+
+1. Find any `GET` endpoint (for example `GET /api/customers`).
+2. Click **Try it out**.
+3. Click **Execute**.
+4. Check the **Response body** — it returns live data from the cloud TiDB database.
+
+The database is pre-seeded with demo data: **60 customers, 15 warehouses, 45 delivery agents, 80 shipments, 80 parcels, 80 payments, and 360 tracking events**. Sample tracking numbers: `CRT-2026-0001` to `CRT-2026-0080`.
+
+#### Step 4: Open live API URLs directly
+
+You can also open these links in a browser to see real JSON responses:
+
+| What it proves | Live URL |
+|---|---|
+| Application is healthy | https://courier-logistic-api.onrender.com/actuator/health |
+| Interactive API documentation | https://courier-logistic-api.onrender.com/swagger-ui.html |
+| Raw OpenAPI specification | https://courier-logistic-api.onrender.com/v3/api-docs |
+| Sample shipment by tracking number | https://courier-logistic-api.onrender.com/api/shipments/tracking/CRT-2026-0001 |
+| Sample tracking timeline | https://courier-logistic-api.onrender.com/api/tracking-history/tracking/CRT-2026-0001 |
+| All customers (60) | https://courier-logistic-api.onrender.com/api/customers |
+| All shipments (80) | https://courier-logistic-api.onrender.com/api/shipments |
+| All warehouses (15) | https://courier-logistic-api.onrender.com/api/warehouses |
+| All delivery agents (45) | https://courier-logistic-api.onrender.com/api/delivery-agents |
+| All payments (80) | https://courier-logistic-api.onrender.com/api/payments |
+| All parcels (80) | https://courier-logistic-api.onrender.com/api/parcels |
+| All tracking events (360) | https://courier-logistic-api.onrender.com/api/tracking-history |
+
+#### Step 5: What each API does
+
+| API group | Base path | What it does | Live link |
+|---|---|---|---|
+| Health | `/actuator/health` | Reports whether the app and database connection are `UP` | https://courier-logistic-api.onrender.com/actuator/health |
+| Customers | `/api/customers` | Create, list, fetch, search (by email/phone), update, and delete customers | https://courier-logistic-api.onrender.com/api/customers |
+| Warehouses | `/api/warehouses` | Manage warehouses; filter by location or minimum capacity | https://courier-logistic-api.onrender.com/api/warehouses |
+| Delivery Agents | `/api/delivery-agents` | Manage delivery agents; search by phone, vehicle number, or rating | https://courier-logistic-api.onrender.com/api/delivery-agents |
+| Shipments | `/api/shipments` | Create shipments (auto-creates parcel, payment, first tracking event); search by tracking number, customer, warehouse, agent, status, route, or delivery date; update status; reassign agent/warehouse | https://courier-logistic-api.onrender.com/api/shipments |
+| Tracking | `/api/shipments/tracking/{trackingNumber}` | Returns the shipment for a given tracking number | https://courier-logistic-api.onrender.com/api/shipments/tracking/CRT-2026-0001 |
+| Tracking History | `/api/tracking-history` | List tracking events; filter by status or tracking number | https://courier-logistic-api.onrender.com/api/tracking-history |
+| Payments | `/api/payments` | List payments, get payment by ID, update payment status, delete unpaid payments | https://courier-logistic-api.onrender.com/api/payments |
+| Parcels | `/api/parcels` | List parcels, get parcel by ID, filter by parcel type, delete unlinked parcels | https://courier-logistic-api.onrender.com/api/parcels |
+
+> **Note:** `GET` requests are safe for anyone to try. `POST`, `PATCH`, and `DELETE` requests change or remove data in the live demo database, so avoid using them while sharing the link with others.
 
 ### Deploying the JAR to a cloud platform
 
