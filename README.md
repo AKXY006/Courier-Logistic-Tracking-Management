@@ -416,6 +416,14 @@ docker compose up --build
 - MySQL: `localhost:3306` (persisted in the `mysql_data` volume)
 - Compose uses `SPRING_PROFILES_ACTIVE=prod`; on first startup `JPA_DDL_AUTO` defaults to `update` so tables are created automatically. Switch `JPA_DDL_AUTO=validate` after the schema exists.
 
+### Live deployment (Render + TiDB Cloud)
+
+- **API base URL:** https://courier-logistic-api.onrender.com
+- **Swagger UI:** https://courier-logistic-api.onrender.com/swagger-ui.html
+- **Health check:** https://courier-logistic-api.onrender.com/actuator/health
+
+Hosted on Render (Docker, Singapore, free instance) with a TiDB Cloud Starter MySQL-compatible database. Free Render instances sleep after 15 minutes of inactivity, so the first request may take ~50 seconds.
+
 ### Deploying the JAR to a cloud platform
 
 ```bash
