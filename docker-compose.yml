@@ -7,7 +7,7 @@ services:
       MYSQL_USER: ${DB_USERNAME:-courier}
       MYSQL_PASSWORD: ${DB_PASSWORD:-courier}
     ports:
-      - "3306:3306"
+      - "127.0.0.1:3306:3306"
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
@@ -30,6 +30,8 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:-courier}
       JPA_DDL_AUTO: ${JPA_DDL_AUTO:-update}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      SPRINGDOC_API_DOCS_ENABLED: ${SPRINGDOC_API_DOCS_ENABLED:-false}
+      SPRINGDOC_SWAGGER_UI_ENABLED: ${SPRINGDOC_SWAGGER_UI_ENABLED:-false}
     ports:
       - "8080:8080"
     restart: unless-stopped
